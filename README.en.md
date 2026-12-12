@@ -10,8 +10,6 @@
 
 **RallyPaw** is a cross-platform on-device AI badminton Hawk-Eye analysis app built with **Flutter + ONNX Runtime Mobile + native hardware video codecs** (supporting Android / iOS / desktop development). All video decoding, AI inference, and chart exports run **100% offline on-device** with zero server uploads.
 
-> Core computer-vision algorithms reference and remain schema-compatible (`schema_version: 1.0`) with [yo-WASSUP/Good-Badminton](https://github.com/yo-WASSUP/Good-Badminton) (Apache License 2.0).
-
 ---
 
 ## ✨ Key Features

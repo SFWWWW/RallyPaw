@@ -10,8 +10,6 @@
 
 **RallyPaw** は **Flutter + ONNX Runtime Mobile + ネイティブハードウェア動画コーデック** をベースに構築されたクロスプラットフォーム対応のオンデバイス AI バドミントン・ホークアイ分析アプリです（Android / iOS / デスクトップ開発に対応）。動画デコード・AI 推論・統計図出力のすべてが **端末内 100% オフライン** で完結し、サーバーへの動画アップロードは一切行いません。
 
-> コアアルゴリズムは [yo-WASSUP/Good-Badminton](https://github.com/yo-WASSUP/Good-Badminton)（Apache License 2.0）を参考に設計され、`schema_version: 1.0` のデータ形式に完全互換しています。
-
 ---
 
 ## ✨ 主な機能

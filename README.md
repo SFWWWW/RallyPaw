@@ -10,8 +10,6 @@
 
 **RallyPaw** 是一款基于 **Flutter + ONNX Runtime Mobile + 原生硬件编解码** 打造的跨平台端侧 AI 羽毛球鹰眼分析应用（支持 Android / iOS / 桌面开发联调），100% 本地离线运行，无需上传视频到服务器。
 
-> 核心算法架构参考并兼容 [yo-WASSUP/Good-Badminton](https://github.com/yo-WASSUP/Good-Badminton)（Apache License 2.0），导出数据严格兼容 `schema_version: 1.0`。
-
 ---
 
 ## ✨ 核心功能
