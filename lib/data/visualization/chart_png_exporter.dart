@@ -5,6 +5,7 @@ import 'package:image/image.dart' as img;
 
 import '../../core/constants/court_constants.dart';
 import '../../domain/models/point2d.dart';
+import '../../domain/models/shot_analytics.dart';
 import 'kde_heatmap_engine.dart';
 
 /// 高清位置热力图 & 散点图离线 PNG 导出器（300 DPI 等效高分辨率，深色主题 + 标准羽毛球场线条）。
@@ -129,6 +130,250 @@ class ChartPngExporter {
     return file;
   }
 
+  /// v1.02 导出高清「羽毛球落点轨迹统计图」PNG。
+  static Future<File> exportShuttleLandingPng({
+    required String outputPath,
+    required ShotAnalyticsSummary analytics,
+    int width = 1200,
+    int height = 2200,
+  }) async {
+    final canvas = _createCourtCanvas(width, height);
+    const outMarginM = 0.85;
+    final padX = (width * 0.08).round();
+    final padY = (height * 0.05).round();
+    final plotW = width - 2 * padX;
+    final plotH = height - 2 * padY;
+    final totalW = CourtConstants.courtWidth + outMarginM * 2;
+    final totalL = CourtConstants.courtLength + outMarginM * 2;
+
+    int mx(double m) => padX + (((m + outMarginM) / totalW) * plotW).round();
+    int my(double m) => padY + (((m + outMarginM) / totalL) * plotH).round();
+
+    final cLeft = mx(0);
+    final cTop = my(0);
+    final cW = mx(CourtConstants.courtWidth) - cLeft;
+    final cH = my(CourtConstants.courtLength) - cTop;
+
+    // 淡绿色界内底色
+    img.fillRect(
+      canvas,
+      x1: cLeft,
+      y1: cTop,
+      x2: cLeft + cW,
+      y2: cTop + cH,
+      color: img.ColorRgb8(18, 44, 34),
+    );
+    _drawStandardCourtLines(canvas, cLeft, cTop, cW, cH);
+
+    // 绘制飞行轨迹
+    for (final seg in analytics.trajectories) {
+      if (seg.courtPoints.length < 2) continue;
+      final color = switch (seg.hitter) {
+        PlayerSide.upper => img.ColorRgba8(255, 138, 101, 210),
+        PlayerSide.lower => img.ColorRgba8(79, 195, 247, 210),
+        null => img.ColorRgba8(255, 213, 79, 200),
+      };
+      for (var i = 0; i < seg.courtPoints.length - 1; i++) {
+        final a = seg.courtPoints[i];
+        final b = seg.courtPoints[i + 1];
+        img.drawLine(
+          canvas,
+          x1: mx(a.x),
+          y1: my(a.y),
+          x2: mx(b.x),
+          y2: my(b.y),
+          color: color,
+          thickness: seg.isTerminal ? 5 : 3,
+        );
+      }
+    }
+
+    // 绘制落点（界内绿点 / 界外红叉 / 中途接击琥珀菱形）
+    final inColor = img.ColorRgba8(0, 230, 118, 245);
+    final outColor = img.ColorRgba8(255, 82, 82, 245);
+    final midColor = img.ColorRgba8(255, 193, 7, 230);
+    final white = img.ColorRgb8(255, 255, 255);
+
+    for (final lp in analytics.landingPoints) {
+      final cx = mx(lp.courtPosition.x);
+      final cy = my(lp.courtPosition.y);
+      if (lp.isTerminalLanding) {
+        if (lp.inDoublesCourt) {
+          img.fillCircle(canvas, x: cx, y: cy, radius: 13, color: white);
+          img.fillCircle(canvas, x: cx, y: cy, radius: 10, color: inColor);
+        } else {
+          img.drawLine(
+            canvas,
+            x1: cx - 12,
+            y1: cy - 12,
+            x2: cx + 12,
+            y2: cy + 12,
+            color: outColor,
+            thickness: 5,
+          );
+          img.drawLine(
+            canvas,
+            x1: cx + 12,
+            y1: cy - 12,
+            x2: cx - 12,
+            y2: cy + 12,
+            color: outColor,
+            thickness: 5,
+          );
+        }
+      } else {
+        _drawDiamond(canvas, cx, cy, 10, midColor);
+      }
+    }
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(img.encodePng(canvas), flush: true);
+    return file;
+  }
+
+  /// v1.02 导出高清「击球点分布统计图」PNG。
+  static Future<File> exportHitPointsPng({
+    required String outputPath,
+    required ShotAnalyticsSummary analytics,
+    int width = 1200,
+    int height = 2200,
+  }) async {
+    final canvas = _createCourtCanvas(width, height);
+    final padX = (width * 0.10).round();
+    final padY = (height * 0.06).round();
+    final courtW = width - 2 * padX;
+    final courtH = height - 2 * padY;
+
+    final upperHits = analytics.hitEvents
+        .where((e) => e.hitter == PlayerSide.upper)
+        .map((e) => e.hitCourtPosition)
+        .toList(growable: false);
+    final lowerHits = analytics.hitEvents
+        .where((e) => e.hitter == PlayerSide.lower)
+        .map((e) => e.hitCourtPosition)
+        .toList(growable: false);
+
+    // 叠加柔和密度底纹
+    final uGrid = KdeHeatmapEngine.computeGrid(upperHits);
+    final lGrid = KdeHeatmapEngine.computeGrid(lowerHits);
+    for (var py = 0; py < courtH; py++) {
+      final gy = (py / courtH * (uGrid.gridY - 1)).floor().clamp(0, uGrid.gridY - 1);
+      for (var px = 0; px < courtW; px++) {
+        final gx = (px / courtW * (uGrid.gridX - 1)).floor().clamp(0, uGrid.gridX - 1);
+        final u = uGrid.at(gx, gy);
+        final l = lGrid.at(gx, gy);
+        if (u < 0.08 && l < 0.08) continue;
+        final base = canvas.getPixel(padX + px, padY + py);
+        var r = base.r.toDouble();
+        var g = base.g.toDouble();
+        var b = base.b.toDouble();
+        if (u >= 0.08) {
+          final a = (u * 0.45).clamp(0.0, 0.5);
+          r = r * (1 - a) + 255 * a;
+          g = g * (1 - a) + 99 * a;
+          b = b * (1 - a) + 99 * a;
+        }
+        if (l >= 0.08) {
+          final a = (l * 0.45).clamp(0.0, 0.5);
+          r = r * (1 - a) + 99 * a;
+          g = g * (1 - a) + 198 * a;
+          b = b * (1 - a) + 255 * a;
+        }
+        canvas.setPixelRgb(
+          padX + px,
+          padY + py,
+          r.round().clamp(0, 255),
+          g.round().clamp(0, 255),
+          b.round().clamp(0, 255),
+        );
+      }
+    }
+
+    _drawStandardCourtLines(canvas, padX, padY, courtW, courtH);
+
+    final upperColor = img.ColorRgba8(255, 99, 99, 235);
+    final lowerColor = img.ColorRgba8(99, 198, 255, 235);
+    final white = img.ColorRgb8(255, 255, 255);
+
+    for (final hit in analytics.hitEvents) {
+      final pt = hit.hitCourtPosition;
+      final cx = (padX + (pt.x / CourtConstants.courtWidth * courtW).round())
+          .clamp(16, width - 16);
+      final cy = (padY + (pt.y / CourtConstants.courtLength * courtH).round())
+          .clamp(16, height - 16);
+      final r = (10 + (hit.outboundSpeedPxPerSec / 350.0).clamp(0.0, 8.0)).round();
+      if (hit.hitter == PlayerSide.upper) {
+        img.fillCircle(canvas, x: cx, y: cy, radius: r + 2, color: white);
+        img.fillCircle(canvas, x: cx, y: cy, radius: r, color: upperColor);
+      } else {
+        _drawTriangle(canvas, cx, cy, r + 2, white);
+        _drawTriangle(canvas, cx, cy, r, lowerColor);
+      }
+    }
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(img.encodePng(canvas), flush: true);
+    return file;
+  }
+
+  /// v1.02 导出高清「击球瞬间球员位置统计图」PNG。
+  static Future<File> exportPlayerHitPositionsPng({
+    required String outputPath,
+    required ShotAnalyticsSummary analytics,
+    int width = 1200,
+    int height = 2200,
+  }) async {
+    final canvas = _createCourtCanvas(width, height);
+    final padX = (width * 0.10).round();
+    final padY = (height * 0.06).round();
+    final courtW = width - 2 * padX;
+    final courtH = height - 2 * padY;
+
+    _drawStandardCourtLines(canvas, padX, padY, courtW, courtH);
+
+    final upperColor = img.ColorRgba8(255, 99, 99, 235);
+    final lowerColor = img.ColorRgba8(99, 198, 255, 235);
+    final white = img.ColorRgb8(255, 255, 255);
+
+    for (final hit in analytics.hitEvents) {
+      final u = hit.upperPlayerCourt;
+      if (u != null) {
+        final cx = (padX + (u.x / CourtConstants.courtWidth * courtW).round())
+            .clamp(16, width - 16);
+        final cy = (padY + (u.y / CourtConstants.courtLength * courtH).round())
+            .clamp(16, height - 16);
+        if (hit.hitter == PlayerSide.upper) {
+          img.fillCircle(canvas, x: cx, y: cy, radius: 13, color: white);
+          img.fillCircle(canvas, x: cx, y: cy, radius: 10, color: upperColor);
+        } else {
+          img.drawCircle(canvas, x: cx, y: cy, radius: 11, color: upperColor);
+          img.drawCircle(canvas, x: cx, y: cy, radius: 10, color: upperColor);
+        }
+      }
+
+      final l = hit.lowerPlayerCourt;
+      if (l != null) {
+        final cx = (padX + (l.x / CourtConstants.courtWidth * courtW).round())
+            .clamp(16, width - 16);
+        final cy = (padY + (l.y / CourtConstants.courtLength * courtH).round())
+            .clamp(16, height - 16);
+        if (hit.hitter == PlayerSide.lower) {
+          _drawTriangle(canvas, cx, cy, 13, white);
+          _drawTriangle(canvas, cx, cy, 10, lowerColor);
+        } else {
+          _drawTriangleOutline(canvas, cx, cy, 12, lowerColor);
+        }
+      }
+    }
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(img.encodePng(canvas), flush: true);
+    return file;
+  }
+
   static img.Image _createCourtCanvas(int width, int height) {
     final canvas = img.Image(width: width, height: height);
     img.fill(canvas, color: img.ColorRgb8(26, 26, 26));
@@ -204,5 +449,39 @@ class ChartPngExporter {
     final left = img.Point(cx - size, cy + size);
     final right = img.Point(cx + size, cy + size);
     img.fillPolygon(canvas, vertices: [top, right, left], color: color);
+  }
+
+  static void _drawTriangleOutline(
+    img.Image canvas,
+    int cx,
+    int cy,
+    int size,
+    img.Color color,
+  ) {
+    final tx = cx;
+    final ty = cy - size;
+    final lx = cx - size;
+    final ly = cy + size;
+    final rx = cx + size;
+    final ry = cy + size;
+    img.drawLine(canvas, x1: tx, y1: ty, x2: rx, y2: ry, color: color, thickness: 3);
+    img.drawLine(canvas, x1: rx, y1: ry, x2: lx, y2: ly, color: color, thickness: 3);
+    img.drawLine(canvas, x1: lx, y1: ly, x2: tx, y2: ty, color: color, thickness: 3);
+  }
+
+  static void _drawDiamond(
+    img.Image canvas,
+    int cx,
+    int cy,
+    int size,
+    img.Color color,
+  ) {
+    final pts = [
+      img.Point(cx, cy - size),
+      img.Point(cx + size, cy),
+      img.Point(cx, cy + size),
+      img.Point(cx - size, cy),
+    ];
+    img.fillPolygon(canvas, vertices: pts, color: color);
   }
 }

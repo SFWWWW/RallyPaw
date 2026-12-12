@@ -1,0 +1,93 @@
+# RallyPaw 🐼🏸
+
+<p align="center">
+  <img src="assets/icons/icon_rallypaw_v1a.png" width="140" alt="RallyPaw Icon" />
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="README.ja.md">日本語</a>
+</p>
+
+**RallyPaw** is a cross-platform on-device AI badminton Hawk-Eye analysis app built with **Flutter + ONNX Runtime Mobile + native hardware video codecs** (supporting Android / iOS / desktop development). All video decoding, AI inference, and chart exports run **100% offline on-device** with zero server uploads.
+
+> Core computer-vision algorithms reference and remain schema-compatible (`schema_version: 1.0`) with [yo-WASSUP/Good-Badminton](https://github.com/yo-WASSUP/Good-Badminton) (Apache License 2.0).
+
+---
+
+## ✨ Key Features
+
+- **On-Device AI Pose & Shuttlecock Tracking**:
+  - Integrates `onnxruntime-android` (ARM NEON + NNAPI) alongside a cross-platform C++ FFI core;
+  - Supports **YOLO11-Pose / RTMPose / RTMO** 17-keypoint human pose estimation and **YOLO11-Ball** shuttlecock trajectory tracking;
+  - Hybrid model delivery: **Plan A bundled offline models** (`yolo11n-pose.onnx` + `yolo11s-ball.onnx`) out of the box + **Plan B remote on-demand download with MD5 verification** reserved in `manifest.json`.
+- **Automatic Court Detection & Homography Mapping**:
+  - 8-DoF bidirectional homography mapping to standard badminton court coordinates (`6.10m × 13.40m`);
+  - HSV green-court segmentation + white/yellow line mask + Hough line detection + 13-feature geometric & distance-field scoring;
+  - One-tap auto-detection plus pinch-to-zoom 4-corner manual refinement and automatic blue Pose ROI generation.
+- **Hardware Streaming Decode & Annotated H.264 Video Export**:
+  - Android native `MediaExtractor + MediaCodec` sequential hardware decoding (eliminates `MediaMetadataRetriever` keyframe-only fallback);
+  - Native `Canvas + MediaCodec (H.264) + MediaMuxer` rendering of player skeletons, gradient trajectories, 13 court lines, mini-court overlay, and live movement HUD with lossless original audio muxing;
+  - One-tap export of annotated MP4 videos and 300 DPI charts to the device gallery (`Movies/RallyPaw/` and `Pictures/RallyPaw/`).
+- **⚡ v1.0.1 Turbo Mode**:
+  - **Video Frame Stride (`frameStride`)**: `1x (30fps)` / `2x (15fps)` / `3x (10fps)` frame skipping directly in the hardware decoder;
+  - **Pose Inference Skipping (`poseInferenceInterval`)**: Run pose inference every `1 / 2 / 3 / 5` frames while reusing on-court player poses on intermediate frames (saves 67%–80% of pose compute);
+  - **Parallel Multi-Core Inference**: Dedicated native `poseExecutor` + `ballExecutor` and per-session input buffers run Pose and Ball concurrently in a single MethodChannel call;
+  - **Dynamic Local Ball ROI Tracking**: Predicts a local search crop around the active shuttle trajectory with automatic full-frame fallback on misses;
+  - **Data-Only Fast Mode**: Optionally skips H.264 annotated video encoding to rapidly generate statistics, JSONL/JSON data, and high-res charts.
+- **🎯 v1.0.2 Tactical Shot & Landing Analytics Charts**:
+  - **Shuttlecock Landing & Trajectory Chart**: Multi-cue strike detection + altitude-compensated 2D court flight arcs with directional arrows, IN-court landings, OUT-of-court landings, and mid-rally return placements;
+  - **Shot Hit-Point Distribution Chart**: Monocular height-parallax-corrected hit points with soft KDE density glow, speed-scaled markers, and front/mid/back court zone breakdown;
+  - **Player Position at Hit Moment Chart**: Samples both players' court positions strictly at every strike moment (solid = hitter, ring = receiver) with mean base-position crosshairs;
+  - Supports per-rally filtering, pinch-to-zoom, on-the-fly recomputation for older history entries, 300 DPI PNG gallery export, and structured `shot_analytics.json` export.
+- **Extensible Architecture & Localization**:
+  - Unified `FrameStreamSource` abstraction with `RealtimeCameraStreamSource` ready for future live camera analysis;
+  - Runtime hot-switchable **Chinese / English / Japanese** UI & charts, Material 3 Dark/Light/System themes.
+
+---
+
+## 🗺️ Roadmap
+
+- **v1.0.0**: End-to-end on-device badminton analysis (YOLO11-Pose / YOLO11-Ball, auto court detection, MediaCodec decode/encode, heatmaps/scatter plots, trilingual UI).
+- **v1.0.1**: **⚡ Turbo Mode** with video frame stride, pose frame-skipping, parallel Pose+Ball inference, dynamic local ball ROI, and optional skip-MP4 mode.
+- **v1.0.2 (Current)**: **Shuttlecock Landing & Trajectory Chart**, **Shot Hit-Point Distribution Chart**, and **Player Position at Hit Moment Chart**, plus 300 DPI PNG exports, `shot_analytics.json`, and Android Release R8 ProGuard keep rules.
+
+---
+
+## 🧩 Project Structure
+
+```text
+RallyPaw/
+├── assets/
+│   ├── icons/              # 1024x1024 minimalist light iOS panda-shuttlecock icon
+│   └── models/             # Plan A bundled ONNX models + Plan A/B manifest.json
+├── android/                # Android project (minSdk 24, MediaCodec + ORT 1.17.1 + ProGuard)
+├── ios/                    # iOS project (full 15-size AppIcon set)
+├── native/                 # Cross-platform C++ FFI core (CMake)
+├── lib/
+│   ├── core/               # Constants, trilingual i18n dictionary, Material 3 theme
+│   ├── domain/             # Domain models, interfaces, 1:1 ported CV & shot analytics engines
+│   ├── data/               # Android/Desktop ONNX sessions, media codecs, repos, KDE/PNG export
+│   ├── pipeline/           # Unified offline/realtime analysis pipeline controller
+│   └── presentation/       # Riverpod providers, go_router, custom painters, 8 screens
+└── test/                   # Unit tests, tactical chart tests, widget tests, real ONNX integration
+```
+
+---
+
+## 🚀 Build & Test
+
+```powershell
+# 1. Install dependencies (add --offline in offline environments)
+flutter pub get
+
+# 2. Static analysis & test suite
+dart analyze
+flutter test
+
+# 3. Build Android arm64 release APK
+flutter build apk --release --target-platform android-arm64
+```
+
+## 📄 License
+
+Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

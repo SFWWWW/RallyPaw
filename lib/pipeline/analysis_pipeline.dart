@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import '../platform/io.dart';
 
 import 'package:path/path.dart' as p;
@@ -11,6 +12,7 @@ import '../data/visualization/chart_png_exporter.dart';
 import '../domain/algorithms/court_mapper.dart';
 import '../domain/algorithms/player_tracker.dart';
 import '../domain/algorithms/rally_detector.dart';
+import '../domain/algorithms/shot_analytics_engine.dart';
 import '../domain/algorithms/shuttlecock_tracker.dart';
 import '../domain/interfaces/annotated_video_writer.dart';
 import '../domain/interfaces/detectors.dart';
@@ -391,11 +393,21 @@ class AnalysisPipeline {
         records,
         fps: fps,
       );
+      final shotAnalytics = ShotAnalyticsEngine.analyze(
+        records: records,
+        courtMapper: courtMapper,
+        fps: fps,
+      );
 
       final detectionsPath = p.join(outputDir, 'detections.jsonl');
       final metadataPath = p.join(outputDir, 'metadata.json');
+      final shotAnalyticsPath = p.join(outputDir, 'shot_analytics.json');
 
       await DataExporter.writeDetectionsJsonl(detectionsPath, records);
+      await File(shotAnalyticsPath).writeAsString(
+        '${const JsonEncoder.withIndent('  ').convert(shotAnalytics.toJson())}\n',
+        flush: true,
+      );
       await CourtCacheRepository.writeLegacyCourtAnnotationsTxt(
         outputDir,
         courtAnnotation,
@@ -423,6 +435,9 @@ class AnalysisPipeline {
 
       String? heatmapPath;
       String? scatterPath;
+      String? shuttleLandingPath;
+      String? hitPointsPath;
+      String? playerHitPositionsPath;
       if (config.generatePositionCharts && records.isNotEmpty) {
         final upperPts = records
             .where((r) => r.upperPlayer.court != null)
@@ -445,6 +460,25 @@ class AnalysisPipeline {
           'scatter_plots',
           'match_scatter.png',
         );
+        shuttleLandingPath = p.join(
+          outputDir,
+          'position_visualizations',
+          'tactical',
+          'shuttle_landing_trajectory.png',
+        );
+        hitPointsPath = p.join(
+          outputDir,
+          'position_visualizations',
+          'tactical',
+          'hit_points.png',
+        );
+        playerHitPositionsPath = p.join(
+          outputDir,
+          'position_visualizations',
+          'tactical',
+          'player_hit_positions.png',
+        );
+
         await ChartPngExporter.exportHeatmapPng(
           outputPath: heatmapPath,
           upperCourtPoints: upperPts,
@@ -454,6 +488,18 @@ class AnalysisPipeline {
           outputPath: scatterPath,
           upperCourtPoints: upperPts,
           lowerCourtPoints: lowerPts,
+        );
+        await ChartPngExporter.exportShuttleLandingPng(
+          outputPath: shuttleLandingPath,
+          analytics: shotAnalytics,
+        );
+        await ChartPngExporter.exportHitPointsPng(
+          outputPath: hitPointsPath,
+          analytics: shotAnalytics,
+        );
+        await ChartPngExporter.exportPlayerHitPositionsPng(
+          outputPath: playerHitPositionsPath,
+          analytics: shotAnalytics,
         );
       }
 
@@ -469,11 +515,16 @@ class AnalysisPipeline {
         durationSec:
             (totalFrames ?? _state.processedFrames) / (fps > 0 ? fps : 30.0),
         processingSec: sw.elapsedMilliseconds / 1000.0,
+        shotAnalytics: shotAnalytics,
         poseSkippedFrames: poseSkippedFrames,
         turboMode: config.turboMode,
         annotatedVideoPath: generatedVideoPath,
         heatmapPath: heatmapPath,
         scatterPath: scatterPath,
+        shuttleLandingPath: shuttleLandingPath,
+        hitPointsPath: hitPointsPath,
+        playerHitPositionsPath: playerHitPositionsPath,
+        shotAnalyticsPath: shotAnalyticsPath,
       );
 
       _emit(_state.copyWith(

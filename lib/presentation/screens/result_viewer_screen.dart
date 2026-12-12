@@ -9,10 +9,12 @@ import '../../core/theme/app_theme.dart';
 import '../../data/media/android_media_processor.dart';
 import '../../domain/models/detection_record.dart';
 import '../../domain/models/point2d.dart';
+import '../../domain/models/shot_analytics.dart';
 import '../providers/app_providers.dart';
 import '../widgets/court_heatmap_widget.dart';
 import '../widgets/court_overlay_painter.dart';
 import '../widgets/stats_hud_overlay.dart';
+import '../widgets/tactical_charts_widget.dart';
 
 /// 结果查看页（真实 H.264 标注视频播放器 + 动态轨迹图层检查 + 热力图 + 散点图 + 分回合统计）。
 class ResultViewerScreen extends ConsumerStatefulWidget {
@@ -122,9 +124,10 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
 
     final maxIdx = result.records.isEmpty ? 0 : result.records.length - 1;
     final clampedIdx = _playbackIdx.clamp(0, maxIdx);
+    final filteredShots = result.shotAnalytics.filterByRally(_selectedRallyId);
 
     return DefaultTabController(
-      length: 4,
+      length: 7,
       child: Scaffold(
         appBar: AppBar(
           title: Text(s.t('result_title')),
@@ -136,6 +139,8 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
             ),
           ],
           bottom: TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(
                 icon: const Icon(Icons.play_circle_outline),
@@ -148,6 +153,18 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
               Tab(
                 icon: const Icon(Icons.scatter_plot_outlined),
                 text: s.t('tab_scatter'),
+              ),
+              Tab(
+                icon: const Icon(Icons.radar_outlined),
+                text: s.t('tab_shuttle_landing'),
+              ),
+              Tab(
+                icon: const Icon(Icons.sports_tennis_outlined),
+                text: s.t('tab_hit_points'),
+              ),
+              Tab(
+                icon: const Icon(Icons.accessibility_new_outlined),
+                text: s.t('tab_hit_positions'),
               ),
               Tab(
                 icon: const Icon(Icons.table_chart_outlined),
@@ -173,6 +190,24 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
               title: s.t('scatter_title'),
               upperPts: upperPts,
               lowerPts: lowerPts,
+              rallies: result.rallies,
+            ),
+            _buildTacticalChartTab(
+              context,
+              type: TacticalChartType.shuttleLandingTrajectory,
+              analytics: filteredShots,
+              rallies: result.rallies,
+            ),
+            _buildTacticalChartTab(
+              context,
+              type: TacticalChartType.hitPoints,
+              analytics: filteredShots,
+              rallies: result.rallies,
+            ),
+            _buildTacticalChartTab(
+              context,
+              type: TacticalChartType.playerHitPositions,
+              analytics: filteredShots,
               rallies: result.rallies,
             ),
             _buildStatsTab(context, result),
@@ -507,14 +542,125 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
     );
   }
 
+  Widget _buildTacticalChartTab(
+    BuildContext context, {
+    required TacticalChartType type,
+    required ShotAnalyticsSummary analytics,
+    required List<RallySegmentStats> rallies,
+  }) {
+    final s = ref.watch(appStringsProvider);
+    return Column(
+      children: [
+        if (rallies.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: Text(s.t('all_rallies')),
+                  selected: _selectedRallyId == null,
+                  onSelected: (_) => setState(() => _selectedRallyId = null),
+                ),
+                const SizedBox(width: 8),
+                ...rallies.map(
+                  (r) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text('${s.t('rally')} ${r.rallyId}'),
+                      selected: _selectedRallyId == r.rallyId,
+                      onSelected: (_) =>
+                          setState(() => _selectedRallyId = r.rallyId),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: TacticalCourtChartWidget(
+            type: type,
+            analytics: analytics,
+            strings: s,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildStatsTab(BuildContext context, dynamic result) {
     final s = ref.watch(appStringsProvider);
     final stats = result.finalStats as MatchMovementSnapshot;
     final rallies = result.rallies as List<RallySegmentStats>;
+    final shots = result.shotAnalytics as ShotAnalyticsSummary;
+    final uZones = shots.hitZoneDistribution(PlayerSide.upper);
+    final lZones = shots.hitZoneDistribution(PlayerSide.lower);
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.sports_tennis_outlined,
+                      color: AppColors.courtGreen,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      s.t('shot_stats_title'),
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _tacticalStatItem(
+                      s.t('kpi_total_hits'),
+                      '${shots.totalHits}',
+                    ),
+                    _tacticalStatItem(
+                      s.t('upper_player'),
+                      '${shots.upperHitCount}',
+                    ),
+                    _tacticalStatItem(
+                      s.t('lower_player'),
+                      '${shots.lowerHitCount}',
+                    ),
+                    _tacticalStatItem(
+                      s.t('legend_in_court'),
+                      '${shots.inCourtLandingCount}/${shots.landingPoints.length}',
+                    ),
+                  ],
+                ),
+                if (shots.totalHits > 0) ...[
+                  const Divider(height: 20),
+                  Text(
+                    '${s.t('upper_player')} · ${s.t('zone_front')} ${(uZones.front * 100).round()}% / ${s.t('zone_mid')} ${(uZones.mid * 100).round()}% / ${s.t('zone_back')} ${(uZones.back * 100).round()}%',
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${s.t('lower_player')} · ${s.t('zone_front')} ${(lZones.front * 100).round()}% / ${s.t('zone_mid')} ${(lZones.mid * 100).round()}% / ${s.t('zone_back')} ${(lZones.back * 100).round()}%',
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         _PlayerSummaryCard(
           title: s.t('upper_player'),
           color: AppColors.upperPlayerRed,
@@ -554,6 +700,23 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
             ),
           ),
         ],
+      ],
+    );
+  }
+
+  Widget _tacticalStatItem(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white60, fontSize: 11),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        ),
       ],
     );
   }

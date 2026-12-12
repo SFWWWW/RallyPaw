@@ -2,6 +2,7 @@ import '../domain/models/court_models.dart';
 import '../domain/models/detection_record.dart';
 import '../domain/models/point2d.dart';
 import '../domain/models/pose_models.dart';
+import '../domain/models/shot_analytics.dart';
 
 enum PipelineStatus {
   idle,
@@ -112,11 +113,16 @@ class PipelineRunResult {
     required this.courtAnnotation,
     required this.durationSec,
     required this.processingSec,
+    this.shotAnalytics = ShotAnalyticsSummary.empty,
     this.poseSkippedFrames = 0,
     this.turboMode = false,
     this.annotatedVideoPath,
     this.heatmapPath,
     this.scatterPath,
+    this.shuttleLandingPath,
+    this.hitPointsPath,
+    this.playerHitPositionsPath,
+    this.shotAnalyticsPath,
   });
 
   final String outputDir;
@@ -128,9 +134,14 @@ class PipelineRunResult {
   final CourtAnnotation courtAnnotation;
   final double durationSec;
   final double processingSec;
+  final ShotAnalyticsSummary shotAnalytics;
   final int poseSkippedFrames;
   final bool turboMode;
   final String? annotatedVideoPath;
   final String? heatmapPath;
   final String? scatterPath;
+  final String? shuttleLandingPath;
+  final String? hitPointsPath;
+  final String? playerHitPositionsPath;
+  final String? shotAnalyticsPath;
 }

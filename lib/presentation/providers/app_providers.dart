@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../../platform/io.dart';
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import '../../data/repositories/model_asset_repository_impl.dart';
 import '../../domain/algorithms/court_auto_detector.dart';
 import '../../domain/algorithms/court_mapper.dart';
 import '../../domain/algorithms/rally_detector.dart';
+import '../../domain/algorithms/shot_analytics_engine.dart';
 import '../../domain/interfaces/detectors.dart';
 import '../../domain/interfaces/frame_stream_source.dart';
 import '../../domain/interfaces/media_and_history.dart';
@@ -29,6 +31,7 @@ import '../../domain/models/court_models.dart';
 import '../../domain/models/detection_record.dart';
 import '../../domain/models/frame_data.dart';
 import '../../domain/models/point2d.dart';
+import '../../domain/models/shot_analytics.dart';
 import '../../pipeline/analysis_pipeline.dart';
 import '../../pipeline/pipeline_state.dart';
 
@@ -320,6 +323,10 @@ class PipelineController extends StateNotifier<PipelineState> {
           metadataPath: result.metadataPath,
           heatmapPath: result.heatmapPath,
           scatterPath: result.scatterPath,
+          shuttleLandingPath: result.shuttleLandingPath,
+          hitPointsPath: result.hitPointsPath,
+          playerHitPositionsPath: result.playerHitPositionsPath,
+          shotAnalyticsPath: result.shotAnalyticsPath,
           upperTotalDistance: result.finalStats.upper.matchDistance,
           lowerTotalDistance: result.finalStats.lower.matchDistance,
           upperMaxSpeed: result.finalStats.upper.matchMaxSpeed,
@@ -350,19 +357,69 @@ final pipelineControllerProvider =
   (ref) => PipelineController(ref),
 );
 
-/// 辅助函数：加载历史记录的 detections.jsonl 以便回放与查看图表。
+/// 辅助函数：加载历史记录的 detections.jsonl 与 metadata.json，并即时重算 v1.02 击球与落点统计。
 Future<PipelineRunResult> loadHistoryAsResult(AnalysisHistoryItem item) async {
   final records = item.detectionsPath != null && File(item.detectionsPath!).existsSync()
       ? await DataExporter.readDetectionsJsonl(item.detectionsPath!)
-      : const [];
+      : const <DetectionRecord>[];
   final rallies =
-      RallyDetector.segmentAndSummarizeRallies(records.cast(), fps: item.fps);
+      RallyDetector.segmentAndSummarizeRallies(records, fps: item.fps);
+
+  CourtAnnotation court = const CourtAnnotation(
+    corners: CourtCorners(
+      topLeft: Point2D(0, 0),
+      topRight: Point2D(100, 0),
+      bottomRight: Point2D(100, 100),
+      bottomLeft: Point2D(0, 100),
+    ),
+    roi: Rect2D(x1: 0, y1: 0, x2: 100, y2: 100),
+    midHeight: 50,
+    imageWidth: 100,
+    imageHeight: 100,
+  );
+
+  var hasRealCourt = false;
+  if (item.metadataPath != null && File(item.metadataPath!).existsSync()) {
+    try {
+      final meta = jsonDecode(await File(item.metadataPath!).readAsString())
+          as Map<String, dynamic>;
+      final courtMap = meta['court'] as Map<String, dynamic>?;
+      final videoMap = meta['video'] as Map<String, dynamic>?;
+      final rawCorners = courtMap?['corners'] as List<dynamic>?;
+      if (rawCorners != null && rawCorners.length == 4) {
+        final pts = rawCorners
+            .map((e) => Point2D.fromList(e as List<dynamic>))
+            .toList(growable: false);
+        final corners = CourtCorners.fromList(pts);
+        final w = (videoMap?['width'] as num?)?.toInt() ?? 640;
+        final h = (videoMap?['height'] as num?)?.toInt() ?? 360;
+        final mid = (courtMap?['mid_height'] as num?)?.toInt() ??
+            CourtMapper(corners).midHeight;
+        court = CourtAnnotation(
+          corners: corners,
+          roi: CourtMapper.computeExpandedRoi(corners, w, h),
+          midHeight: mid,
+          imageWidth: w,
+          imageHeight: h,
+        );
+        hasRealCourt = true;
+      }
+    } catch (_) {}
+  }
+
+  final shotAnalytics = (hasRealCourt && records.isNotEmpty)
+      ? ShotAnalyticsEngine.analyze(
+          records: records,
+          courtMapper: CourtMapper(court.corners),
+          fps: item.fps,
+        )
+      : ShotAnalyticsSummary.empty;
 
   return PipelineRunResult(
     outputDir: item.outputDir,
     detectionsPath: item.detectionsPath ?? '',
     metadataPath: item.metadataPath ?? '',
-    records: records.cast(),
+    records: records,
     rallies: rallies,
     finalStats: MatchMovementSnapshot(
       upper: PlayerMovementStats(
@@ -375,22 +432,16 @@ Future<PipelineRunResult> loadHistoryAsResult(AnalysisHistoryItem item) async {
       ),
       rallyCount: item.rallyCount,
     ),
-    courtAnnotation: const CourtAnnotation(
-      corners: CourtCorners(
-        topLeft: Point2D(0, 0),
-        topRight: Point2D(100, 0),
-        bottomRight: Point2D(100, 100),
-        bottomLeft: Point2D(0, 100),
-      ),
-      roi: Rect2D(x1: 0, y1: 0, x2: 100, y2: 100),
-      midHeight: 50,
-      imageWidth: 100,
-      imageHeight: 100,
-    ),
+    courtAnnotation: court,
     durationSec: item.durationSec,
     processingSec: 0,
+    shotAnalytics: shotAnalytics,
     annotatedVideoPath: item.annotatedVideoPath,
     heatmapPath: item.heatmapPath,
     scatterPath: item.scatterPath,
+    shuttleLandingPath: item.shuttleLandingPath,
+    hitPointsPath: item.hitPointsPath,
+    playerHitPositionsPath: item.playerHitPositionsPath,
+    shotAnalyticsPath: item.shotAnalyticsPath,
   );
 }

@@ -4,6 +4,10 @@
   <img src="assets/icons/icon_rallypaw_v1a.png" width="140" alt="RallyPaw Icon" />
 </p>
 
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a>
+</p>
+
 **RallyPaw** 是一款基于 **Flutter + ONNX Runtime Mobile + 原生硬件编解码** 打造的跨平台端侧 AI 羽毛球鹰眼分析应用（支持 Android / iOS / 桌面开发联调），100% 本地离线运行，无需上传视频到服务器。
 
 > 核心算法架构参考并兼容 [yo-WASSUP/Good-Badminton](https://github.com/yo-WASSUP/Good-Badminton)（Apache License 2.0），导出数据严格兼容 `schema_version: 1.0`。
@@ -23,13 +27,18 @@
 - **硬件流式解码 & 带标注 H.264 视频导出**：
   - Android 原生 `MediaExtractor + MediaCodec` 顺序硬件解码（彻底避免 `MediaMetadataRetriever` 退化回关键帧问题）；
   - Android 原生 `Canvas + MediaCodec (H.264) + MediaMuxer` 实时绘制骨架、渐变轨迹、球场 13 线、迷你球场与实时运动 HUD，并无损合流原视频音轨；
-  - 一键保存标注 MP4 / 300 DPI 热力图 / 散点图至手机相册（`Movies/RallyPaw/` 与 `Pictures/RallyPaw/`）。
-- **⚡ v1.01 极速模式（Turbo Mode）**：
+  - 一键保存标注 MP4 / 300 DPI 热力图 / 散点图 / 技战术统计图至手机相册（`Movies/RallyPaw/` 与 `Pictures/RallyPaw/`）。
+- **⚡ v1.0.1 极速模式（Turbo Mode）**：
   - **视频抽帧步长（`frameStride`）**：支持 `1x (30fps)` / `2x (15fps)` / `3x (10fps)` 硬件解码端直接跳帧；
   - **姿态跳帧推理（`poseInferenceInterval`）**：支持 `1 / 2 / 3 / 5` 帧间隔推理，中间帧自动复用上帧场内球员姿态，节省高达 67%~80% 的姿态推理耗时；
   - **双模型多核并行推理**：Android 原生独立 `poseExecutor` + `ballExecutor` 与每会话独立缓冲区，单次 MethodChannel 并发完成 Pose + Ball 前向推理；
   - **动态局部 ROI 追球**：锁定羽毛球轨迹后仅在预测点附近局部窗口检测（放大高速小球），丢球时自动无缝回退整帧搜索；
-  - **纯数据极速模式**：支持跳过 H.264 标注视频重编码，直接高速生成检测数据、运动统计与热力图/散点图。
+  - **纯数据极速模式**：支持跳过 H.264 标注视频重编码，直接高速生成检测数据、运动统计与高清图表。
+- **🎯 v1.0.2 技战术击球与落点统计图**：
+  - **羽毛球落点轨迹统计图**：融合多线索击球检测与高空视差补偿飞行弧线投影，直观展示逐拍球路方向、界内落点、界外落点与回合回球落区；
+  - **击球点空间分布统计图**：结合单目高度视差修正与密度底纹，按上下场球员展示击球点分布、力度尺度与前/中/后场占比；
+  - **击球瞬间球员位置统计图**：精准采样每次击球瞬间的击球方（实心）与接球方（空心）真实站位，并标注双方平均回位重心十字靶标；
+  - 支持按回合筛选、双指缩放、历史记录即时重算，以及 300 DPI 高清 PNG 相册导出与 `shot_analytics.json` 结构化数据导出。
 - **面向未来扩展的清晰架构**：
   - 统一 `FrameStreamSource` 接口，已预留 `RealtimeCameraStreamSource` 实时相机/推流分析管线；
   - 支持 **中文 / English / 日本語** 三语运行时无重启切换，Material 3 深色/浅色/跟随系统主题。
@@ -39,8 +48,8 @@
 ## 🗺️ 版本规划（Roadmap）
 
 - **v1.0.0**：端侧 AI 羽毛球基础分析闭环（YOLO11-Pose / YOLO11-Ball、球场自动检测、MediaCodec 硬件编解码、热力图/散点图与三语 UI）。
-- **v1.0.1（当前版本）**：新增 **⚡ 极速模式（Turbo Mode）**，集成视频抽帧步长、姿态跳帧推理、原生双模型多核并行、动态局部球 ROI 追踪与可选跳过 MP4 编码。
-- **v1.0.2（规划中）**：新增 **羽毛球落点轨迹统计图**、**击球点时空分布统计图** 及 **击球瞬间球员站位统计图**。
+- **v1.0.1**：新增 **⚡ 极速模式（Turbo Mode）**，集成视频抽帧步长、姿态跳帧推理、原生双模型多核并行、动态局部球 ROI 追踪与可选跳过 MP4 编码。
+- **v1.0.2（当前版本）**：新增 **羽毛球落点轨迹统计图**、**击球点时空分布统计图** 及 **击球瞬间球员站位统计图**，配套 300 DPI PNG 导出、`shot_analytics.json` 技战术数据与 Release R8 ProGuard 规则修复。
 
 ---
 
@@ -51,16 +60,16 @@ RallyPaw/
 ├── assets/
 │   ├── icons/              # 1024x1024 极简浅色系 iOS 风格大熊猫羽球图标
 │   └── models/             # 方案 A 内置 ONNX 模型 + 方案 A/B 统一 manifest.json
-├── android/                # Android 工程（minSdk 24, MediaCodec 编解码 + ORT 1.17.1 桥接）
+├── android/                # Android 工程（minSdk 24, MediaCodec 编解码 + ORT 1.17.1 桥接 + ProGuard）
 ├── ios/                    # iOS 工程（含全套 15 尺寸 AppIcon）
 ├── native/                 # 跨平台 C++ FFI 核心底座（CMake）
 ├── lib/
 │   ├── core/               # 常量、三语字典、Material 3 主题
-│   ├── domain/             # 领域模型、接口抽象、1:1 移植核心算法
+│   ├── domain/             # 领域模型、接口抽象、1:1 移植核心算法与击球落点引擎
 │   ├── data/               # Android/Desktop ONNX 会话、媒体解码、仓储、KDE/PNG 导出
 │   ├── pipeline/           # 离线/实时统一分析流水线总控器
 │   └── presentation/       # Riverpod 状态、go_router 路由、自定义绘制器、8 大页面
-└── test/                   # 核心算法单元测试、Widget 测试、真实 ONNX 集成测试
+└── test/                   # 核心算法单元测试、技战术图表测试、Widget 测试、真实 ONNX 集成测试
 ```
 
 ---
@@ -75,8 +84,8 @@ flutter pub get
 dart analyze
 flutter test
 
-# 3. 编译 Android arm64 调试包
-flutter build apk --debug --target-platform android-arm64
+# 3. 编译 Android arm64 正式包
+flutter build apk --release --target-platform android-arm64
 ```
 
 ## 📄 许可证

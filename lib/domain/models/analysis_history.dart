@@ -16,6 +16,10 @@ class AnalysisHistoryItem {
     this.metadataPath,
     this.heatmapPath,
     this.scatterPath,
+    this.shuttleLandingPath,
+    this.hitPointsPath,
+    this.playerHitPositionsPath,
+    this.shotAnalyticsPath,
     this.thumbnailPath,
     this.upperTotalDistance = 0.0,
     this.lowerTotalDistance = 0.0,
@@ -38,6 +42,10 @@ class AnalysisHistoryItem {
   final String? metadataPath;
   final String? heatmapPath;
   final String? scatterPath;
+  final String? shuttleLandingPath;
+  final String? hitPointsPath;
+  final String? playerHitPositionsPath;
+  final String? shotAnalyticsPath;
   final String? thumbnailPath;
   final double upperTotalDistance;
   final double lowerTotalDistance;
@@ -60,6 +68,10 @@ class AnalysisHistoryItem {
         'metadata_path': metadataPath,
         'heatmap_path': heatmapPath,
         'scatter_path': scatterPath,
+        'shuttle_landing_path': shuttleLandingPath,
+        'hit_points_path': hitPointsPath,
+        'player_hit_positions_path': playerHitPositionsPath,
+        'shot_analytics_path': shotAnalyticsPath,
         'thumbnail_path': thumbnailPath,
         'upper_total_distance': upperTotalDistance,
         'lower_total_distance': lowerTotalDistance,
@@ -84,6 +96,10 @@ class AnalysisHistoryItem {
       metadataPath: map['metadata_path'] as String?,
       heatmapPath: map['heatmap_path'] as String?,
       scatterPath: map['scatter_path'] as String?,
+      shuttleLandingPath: map['shuttle_landing_path'] as String?,
+      hitPointsPath: map['hit_points_path'] as String?,
+      playerHitPositionsPath: map['player_hit_positions_path'] as String?,
+      shotAnalyticsPath: map['shot_analytics_path'] as String?,
       thumbnailPath: map['thumbnail_path'] as String?,
       upperTotalDistance: (map['upper_total_distance'] as num?)?.toDouble() ?? 0.0,
       lowerTotalDistance: (map['lower_total_distance'] as num?)?.toDouble() ?? 0.0,
