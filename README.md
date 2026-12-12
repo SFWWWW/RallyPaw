@@ -24,9 +24,23 @@
   - Android 原生 `MediaExtractor + MediaCodec` 顺序硬件解码（彻底避免 `MediaMetadataRetriever` 退化回关键帧问题）；
   - Android 原生 `Canvas + MediaCodec (H.264) + MediaMuxer` 实时绘制骨架、渐变轨迹、球场 13 线、迷你球场与实时运动 HUD，并无损合流原视频音轨；
   - 一键保存标注 MP4 / 300 DPI 热力图 / 散点图至手机相册（`Movies/RallyPaw/` 与 `Pictures/RallyPaw/`）。
+- **⚡ v1.01 极速模式（Turbo Mode）**：
+  - **视频抽帧步长（`frameStride`）**：支持 `1x (30fps)` / `2x (15fps)` / `3x (10fps)` 硬件解码端直接跳帧；
+  - **姿态跳帧推理（`poseInferenceInterval`）**：支持 `1 / 2 / 3 / 5` 帧间隔推理，中间帧自动复用上帧场内球员姿态，节省高达 67%~80% 的姿态推理耗时；
+  - **双模型多核并行推理**：Android 原生独立 `poseExecutor` + `ballExecutor` 与每会话独立缓冲区，单次 MethodChannel 并发完成 Pose + Ball 前向推理；
+  - **动态局部 ROI 追球**：锁定羽毛球轨迹后仅在预测点附近局部窗口检测（放大高速小球），丢球时自动无缝回退整帧搜索；
+  - **纯数据极速模式**：支持跳过 H.264 标注视频重编码，直接高速生成检测数据、运动统计与热力图/散点图。
 - **面向未来扩展的清晰架构**：
   - 统一 `FrameStreamSource` 接口，已预留 `RealtimeCameraStreamSource` 实时相机/推流分析管线；
   - 支持 **中文 / English / 日本語** 三语运行时无重启切换，Material 3 深色/浅色/跟随系统主题。
+
+---
+
+## 🗺️ 版本规划（Roadmap）
+
+- **v1.0.0**：端侧 AI 羽毛球基础分析闭环（YOLO11-Pose / YOLO11-Ball、球场自动检测、MediaCodec 硬件编解码、热力图/散点图与三语 UI）。
+- **v1.0.1（当前版本）**：新增 **⚡ 极速模式（Turbo Mode）**，集成视频抽帧步长、姿态跳帧推理、原生双模型多核并行、动态局部球 ROI 追踪与可选跳过 MP4 编码。
+- **v1.0.2（规划中）**：新增 **羽毛球落点轨迹统计图**、**击球点时空分布统计图** 及 **击球瞬间球员站位统计图**。
 
 ---
 

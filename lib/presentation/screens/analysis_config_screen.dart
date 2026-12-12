@@ -27,6 +27,113 @@ class AnalysisConfigScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // v1.01 极速模式核心配置卡片
+          Card(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: cfg.turboMode
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.transparent,
+                width: 1.5,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  title: Text(
+                    s.t('turbo_mode_title'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(s.t('turbo_mode_subtitle')),
+                  secondary: Icon(
+                    Icons.rocket_launch_rounded,
+                    color: cfg.turboMode
+                        ? Theme.of(context).colorScheme.primary
+                        : null,
+                  ),
+                  value: cfg.turboMode,
+                  onChanged: (v) => updateConfig(cfg.withTurboMode(v)),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(
+                    s.t('turbo_frame_stride'),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  child: SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 1, label: Text('1x (30fps)')),
+                      ButtonSegment(value: 2, label: Text('2x (15fps)')),
+                      ButtonSegment(value: 3, label: Text('3x (10fps)')),
+                    ],
+                    selected: {cfg.frameStride.clamp(1, 3)},
+                    onSelectionChanged: (set) => updateConfig(
+                      cfg.copyWith(
+                        frameStride: set.first,
+                        turboMode: set.first > 1 || cfg.poseInferenceInterval > 1,
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: Text(
+                    s.t('turbo_pose_interval'),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  child: SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 1, label: Text('1')),
+                      ButtonSegment(value: 2, label: Text('2')),
+                      ButtonSegment(value: 3, label: Text('3')),
+                      ButtonSegment(value: 5, label: Text('5')),
+                    ],
+                    selected: {
+                      const [1, 2, 3, 5].contains(cfg.poseInferenceInterval)
+                          ? cfg.poseInferenceInterval
+                          : 1
+                    },
+                    onSelectionChanged: (set) => updateConfig(
+                      cfg.copyWith(
+                        poseInferenceInterval: set.first,
+                        turboMode: set.first > 1 || cfg.frameStride > 1,
+                      ),
+                    ),
+                  ),
+                ),
+                SwitchListTile(
+                  title: Text(s.t('turbo_parallel')),
+                  value: cfg.useParallelInference,
+                  onChanged: (v) =>
+                      updateConfig(cfg.copyWith(useParallelInference: v)),
+                ),
+                SwitchListTile(
+                  title: Text(s.t('turbo_dynamic_ball_roi')),
+                  value: cfg.useDynamicBallRoi,
+                  onChanged: (v) =>
+                      updateConfig(cfg.copyWith(useDynamicBallRoi: v)),
+                ),
+                SwitchListTile(
+                  title: Text(s.t('turbo_skip_video')),
+                  value: cfg.skipVideoEncoding,
+                  onChanged: (v) =>
+                      updateConfig(cfg.copyWith(skipVideoEncoding: v)),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),

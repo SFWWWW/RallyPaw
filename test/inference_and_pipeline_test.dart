@@ -10,6 +10,8 @@ import 'package:good_badminton_app/data/media/frame_stream_sources.dart';
 import 'package:good_badminton_app/data/visualization/chart_png_exporter.dart';
 import 'package:good_badminton_app/data/visualization/kde_heatmap_engine.dart';
 import 'package:good_badminton_app/domain/algorithms/court_auto_detector.dart';
+import 'package:good_badminton_app/domain/algorithms/shuttlecock_tracker.dart';
+import 'package:good_badminton_app/domain/interfaces/annotated_video_writer.dart';
 import 'package:good_badminton_app/domain/interfaces/detectors.dart';
 import 'package:good_badminton_app/domain/models/analysis_config.dart';
 import 'package:good_badminton_app/domain/models/ball_models.dart';
@@ -22,6 +24,8 @@ import 'package:good_badminton_app/pipeline/pipeline_state.dart';
 import 'package:image/image.dart' as img;
 
 class _FakePoseDetector implements PoseDetector {
+  int callCount = 0;
+
   @override
   String get name => 'FakePose';
   @override
@@ -35,6 +39,7 @@ class _FakePoseDetector implements PoseDetector {
     Rect2D? roi,
     double confThreshold = 0.5,
   }) async {
+    callCount++;
     PlayerPose make(double x, double y) {
       final kps = List<Keypoint>.generate(
         17,
@@ -53,6 +58,9 @@ class _FakePoseDetector implements PoseDetector {
 }
 
 class _FakeBallDetector implements BallDetector {
+  int callCount = 0;
+  final List<Rect2D?> receivedRois = [];
+
   @override
   String get name => 'FakeBall';
   @override
@@ -66,6 +74,8 @@ class _FakeBallDetector implements BallDetector {
     Rect2D? roi,
     double confThreshold = 0.18,
   }) async {
+    callCount++;
+    receivedRois.add(roi);
     return const [
       BallCandidate(
         point: Point2D(320, 260),
@@ -77,6 +87,33 @@ class _FakeBallDetector implements BallDetector {
       ),
     ];
   }
+}
+
+class _SpyVideoWriter implements AnnotatedVideoWriter {
+  bool startCalled = false;
+  int writtenFrames = 0;
+
+  @override
+  Future<void> start({
+    required String outputPath,
+    required int width,
+    required int height,
+    required double fps,
+    String? audioSourcePath,
+  }) async {
+    startCalled = true;
+  }
+
+  @override
+  Future<void> writeCurrentFrame({
+    required double timestampSec,
+    required Map<String, dynamic> overlay,
+  }) async {
+    writtenFrames++;
+  }
+
+  @override
+  Future<String?> finish() async => null;
 }
 
 void main() {
@@ -243,6 +280,119 @@ void main() {
         expect(File('${tmp.path}/court_annotations.txt').existsSync(), isTrue);
         expect(result.heatmapPath, isNotNull);
         expect(File(result.heatmapPath!).existsSync(), isTrue);
+      } finally {
+        await tmp.delete(recursive: true);
+      }
+    });
+  });
+
+  group('v1.01 Turbo Mode (Frame-Skipping, Dynamic Ball ROI & Skip-Encoding)', () {
+    test('AnalysisConfig.withTurboMode applies and resets turbo presets cleanly', () {
+      const base = AnalysisConfig();
+      expect(base.turboMode, isFalse);
+      expect(base.frameStride, 1);
+      expect(base.poseInferenceInterval, 1);
+
+      final turbo = base.withTurboMode(true);
+      expect(turbo.turboMode, isTrue);
+      expect(turbo.poseMode, ModelTier.lightweight);
+      expect(turbo.frameStride, 2);
+      expect(turbo.poseInferenceInterval, 3);
+      expect(turbo.useParallelInference, isTrue);
+      expect(turbo.useDynamicBallRoi, isTrue);
+      expect(turbo.skipVideoEncoding, isFalse);
+
+      final restored = turbo.withTurboMode(false);
+      expect(restored.turboMode, isFalse);
+      expect(restored.frameStride, 1);
+      expect(restored.poseInferenceInterval, 1);
+      expect(restored.useDynamicBallRoi, isFalse);
+    });
+
+    test('ShuttlecockTracker.predictSearchRoi predicts clamped ROI and falls back after misses', () {
+      final tracker = ShuttlecockTracker();
+      expect(tracker.predictSearchRoi(640, 480), isNull);
+
+      tracker.updateTrajectory(const Point2D(100, 100));
+      tracker.updateTrajectory(const Point2D(120, 110));
+      // 线性外推下一点为 (140, 120)，默认 320x320 窗口应裁剪至 [0, 300] x [0, 280]
+      final roi = tracker.predictSearchRoi(640, 480, windowSize: 320);
+      expect(roi, isNotNull);
+      expect(roi!.x1, closeTo(0.0, 1e-6));
+      expect(roi.y1, closeTo(0.0, 1e-6));
+      expect(roi.x2, closeTo(300.0, 1e-6));
+      expect(roi.y2, closeTo(280.0, 1e-6));
+
+      // 连续丢失 3 帧后应自动回退整帧（返回 null）
+      tracker.updateTrajectory(null);
+      tracker.updateTrajectory(null);
+      expect(tracker.predictSearchRoi(640, 480), isNotNull);
+      tracker.updateTrajectory(null);
+      expect(tracker.predictSearchRoi(640, 480), isNull);
+    });
+
+    test('AnalysisPipeline skips pose inference by interval, uses dynamic ball ROI, and skips MP4 encoding', () async {
+      final tmp = await Directory.systemTemp.createTemp('gb_turbo_test_');
+      try {
+        final source = RealtimeCameraStreamSource(width: 640, height: 480, fps: 30);
+        const court = CourtAnnotation(
+          corners: CourtCorners(
+            topLeft: Point2D(120, 60),
+            topRight: Point2D(520, 60),
+            bottomRight: Point2D(580, 440),
+            bottomLeft: Point2D(60, 440),
+          ),
+          roi: Rect2D(x1: 40, y1: 0, x2: 600, y2: 479),
+          midHeight: 250,
+          imageWidth: 640,
+          imageHeight: 480,
+        );
+
+        final poseDet = _FakePoseDetector();
+        final ballDet = _FakeBallDetector();
+        final spyWriter = _SpyVideoWriter();
+
+        final turboConfig = const AnalysisConfig().withTurboMode(true).copyWith(
+              poseInferenceInterval: 3,
+              useDynamicBallRoi: true,
+              skipVideoEncoding: true,
+              generatePositionCharts: false,
+            );
+
+        final pipeline = AnalysisPipeline(
+          frameSource: source,
+          poseDetector: poseDet,
+          ballDetector: ballDet,
+          courtAnnotation: court,
+          config: turboConfig,
+          outputDir: tmp.path,
+          videoWriter: spyWriter,
+        );
+
+        final runFuture = pipeline.run();
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        final blank = FrameImage(width: 640, height: 480, bytes: Uint8List(640 * 480 * 3));
+        for (var i = 0; i < 9; i++) {
+          source.pushCameraFrame(blank);
+        }
+        await source.cancel();
+
+        final result = await runFuture;
+        expect(result, isNotNull);
+        expect(result!.turboMode, isTrue);
+        expect(result.records.length, 9);
+        // 第 1, 4, 7 帧运行姿态推理，其余 6 帧跳过并复用姿态
+        expect(poseDet.callCount, 3);
+        expect(result.poseSkippedFrames, 6);
+        expect(pipeline.currentState.poseSkippedFrames, 6);
+        // 羽毛球保持逐帧检测（9 次），且第 1 帧全图（null）、后续帧启用局部预测 ROI
+        expect(ballDet.callCount, 9);
+        expect(ballDet.receivedRois.first, isNull);
+        expect(ballDet.receivedRois[1], isNotNull);
+        // 跳过 MP4 编码生效
+        expect(spyWriter.startCalled, isFalse);
+        expect(spyWriter.writtenFrames, 0);
+        expect(result.annotatedVideoPath, isNull);
       } finally {
         await tmp.delete(recursive: true);
       }

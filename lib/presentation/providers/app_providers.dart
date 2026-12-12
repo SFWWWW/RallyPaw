@@ -167,7 +167,10 @@ class PipelineController extends StateNotifier<PipelineState> {
     }
 
     try {
-      state = const PipelineState(status: PipelineStatus.initializing);
+      state = PipelineState(
+        status: PipelineStatus.initializing,
+        turboMode: draft.config.turboMode,
+      );
 
       final modelRepo = _ref.read(modelAssetRepoProvider);
       final mediaProcessor = _ref.read(mediaProcessorProvider);
@@ -180,6 +183,10 @@ class PipelineController extends StateNotifier<PipelineState> {
           ? ExecutionProviderPreference.gpuOrNpu
           : ExecutionProviderPreference.cpu;
 
+      // 开启双模型并行时每个 Session 分配 2 线程，避免两个模型在移动端 CPU 上互相争抢核心
+      final int? parallelThreads =
+          draft.config.useParallelInference ? 2 : null;
+
       final PoseDetector poseDetector;
       if (draft.config.poseFamily == PoseModelFamily.rtmpose &&
           await modelRepo.isModelReady('rtmpose_balanced_pose') &&
@@ -191,8 +198,14 @@ class PipelineController extends StateNotifier<PipelineState> {
         poseDetector = RtmPoseDetector(
           detModelPath: detPath,
           poseModelPath: posePath,
-          detSession: createDefaultOnnxSession(defaultOutputName: 'dets'),
-          poseSession: createDefaultOnnxSession(defaultOutputName: 'simcc_x'),
+          detSession: createDefaultOnnxSession(
+            defaultOutputName: 'dets',
+            intraOpThreads: parallelThreads,
+          ),
+          poseSession: createDefaultOnnxSession(
+            defaultOutputName: 'simcc_x',
+            intraOpThreads: parallelThreads,
+          ),
           provider: providerPref,
         );
       } else {
@@ -200,14 +213,14 @@ class PipelineController extends StateNotifier<PipelineState> {
             .resolveLocalModelPath('yolo-pose_lightweight_pose');
         poseDetector = YoloPoseDetector(
           modelPath: yoloPosePath,
-          session: createDefaultOnnxSession(),
+          session: createDefaultOnnxSession(intraOpThreads: parallelThreads),
           provider: providerPref,
         );
       }
 
       final ballDetector = YoloBallDetector(
         modelPath: ballModelPath,
-        session: createDefaultOnnxSession(),
+        session: createDefaultOnnxSession(intraOpThreads: parallelThreads),
         provider: providerPref,
       );
 
@@ -217,7 +230,7 @@ class PipelineController extends StateNotifier<PipelineState> {
       final outDir =
           p.join(baseDir.path, 'outputs', '${videoName}_$runId');
 
-      final frameStep = draft.config.poseMode == ModelTier.lightweight ? 2 : 1;
+      final frameStep = draft.config.frameStride.clamp(1, 4);
       final FrameStreamSource frameSource =
           mediaProcessor is AndroidMediaProcessor
               ? AndroidVideoFileStreamSource(
@@ -273,9 +286,11 @@ class PipelineController extends StateNotifier<PipelineState> {
         outputDir: outDir,
         templateImage: draft.templateFrame,
         templatePath: draft.templateImagePath,
-        videoWriter: mediaProcessor is AndroidMediaProcessor
-            ? AndroidAnnotatedVideoWriter()
-            : null,
+        videoWriter:
+            (mediaProcessor is AndroidMediaProcessor &&
+                    !draft.config.skipVideoEncoding)
+                ? AndroidAnnotatedVideoWriter()
+                : null,
         audioSourcePath: videoPath,
       );
       _activePipeline = pipeline;

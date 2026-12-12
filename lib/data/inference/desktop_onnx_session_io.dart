@@ -212,9 +212,12 @@ while True:
 /// - Android 使用原生 `onnxruntime-android` ([AndroidOnnxSession])
 /// - iOS 使用 C++ FFI ([NativeOnnxSession])
 /// - 桌面端优先尝试 Native 否则回退 [DesktopOnnxSession]
-OnnxSession createDefaultOnnxSession({String defaultOutputName = 'output0'}) {
+OnnxSession createDefaultOnnxSession({
+  String defaultOutputName = 'output0',
+  int? intraOpThreads,
+}) {
   if (Platform.isAndroid) {
-    return AndroidOnnxSession();
+    return AndroidOnnxSession(intraOpThreads: intraOpThreads);
   }
   if (Platform.isIOS) {
     return NativeOnnxSession(defaultOutputName: defaultOutputName);

@@ -4,6 +4,8 @@ import '../platform/io.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/i18n/app_strings.dart';
+import '../data/inference/android_onnx_session.dart';
+import '../data/inference/detectors_impl.dart';
 import '../data/repositories/court_cache_and_export.dart';
 import '../data/visualization/chart_png_exporter.dart';
 import '../domain/algorithms/court_mapper.dart';
@@ -14,6 +16,7 @@ import '../domain/interfaces/annotated_video_writer.dart';
 import '../domain/interfaces/detectors.dart';
 import '../domain/interfaces/frame_stream_source.dart';
 import '../domain/models/analysis_config.dart';
+import '../domain/models/ball_models.dart';
 import '../domain/models/court_models.dart';
 import '../domain/models/detection_record.dart';
 import '../domain/models/frame_data.dart';
@@ -124,9 +127,10 @@ class AnalysisPipeline {
         rallyDetector.setTemplate(templateImage!);
       }
 
-      // 启动硬件 H.264 标注视频编码器（若平台提供 videoWriter）
+      // 启动硬件 H.264 标注视频编码器（若平台提供 videoWriter 且未开启纯数据跳过编码）
       var encoderActive = false;
-      if (videoWriter != null &&
+      if (!config.skipVideoEncoding &&
+          videoWriter != null &&
           frameSource.width > 0 &&
           frameSource.height > 0) {
         try {
@@ -168,6 +172,9 @@ class AnalysisPipeline {
 
       final records = <DetectionRecord>[];
       var detectFrameCount = 0;
+      var poseSkippedFrames = 0;
+      var lastOnCourtPoses = const <PlayerPose>[];
+      final poseInterval = config.poseInferenceInterval.clamp(1, 10);
       var lastStatsUpdateFrame = 0;
       final statsIntervalFrames = (fps * 0.5).floor().clamp(1, 30);
       var cachedStats = MatchMovementSnapshot.empty;
@@ -175,6 +182,8 @@ class AnalysisPipeline {
       _emit(_state.copyWith(
         status: PipelineStatus.running,
         totalFrames: totalFrames,
+        poseSkippedFrames: 0,
+        turboMode: config.turboMode,
       ));
 
       await for (final frameData in frameSource.frameStream) {
@@ -206,18 +215,66 @@ class AnalysisPipeline {
         if (rallyStep.isCourtView) {
           detectFrameCount++;
 
-          final poseRes = await poseDetector.detect(
-            frameData.image,
-            roi: courtAnnotation.roi,
-            confThreshold: config.poseConfThreshold,
-          );
-          final onCourtPoses = playerTracker.filterOnCourtPoses(poseRes.poses);
+          final shouldRunPose = (detectFrameCount == 1) ||
+              (poseInterval <= 1) ||
+              ((detectFrameCount - 1) % poseInterval == 0) ||
+              lastOnCourtPoses.isEmpty;
 
-          final ballCandidates = await ballDetector.detect(
-            frameData.image,
-            roi: courtAnnotation.roi,
-            confThreshold: config.ballConfThreshold,
-          );
+          final Rect2D? ballSearchRoi = config.useDynamicBallRoi
+              ? shuttleTracker.predictSearchRoi(
+                  frameData.image.width,
+                  frameData.image.height,
+                )
+              : null;
+
+          final bool canRunNativeParallel = shouldRunPose &&
+              config.useParallelInference &&
+              frameData.image.bytes.isEmpty &&
+              poseDetector is YoloPoseDetector &&
+              ballDetector is YoloBallDetector &&
+              (poseDetector as YoloPoseDetector).session is AndroidOnnxSession &&
+              (ballDetector as YoloBallDetector).session is AndroidOnnxSession;
+
+          List<PlayerPose> onCourtPoses;
+          List<BallCandidate> ballCandidates;
+
+          if (canRunNativeParallel) {
+            final yoloPose = poseDetector as YoloPoseDetector;
+            final yoloBall = ballDetector as YoloBallDetector;
+            final (poseRes, balls) =
+                await AndroidOnnxSession.runParallelPoseAndBall(
+              poseSession: yoloPose.session as AndroidOnnxSession,
+              ballSession: yoloBall.session as AndroidOnnxSession,
+              poseRoi: courtAnnotation.roi,
+              boxConfThreshold: yoloPose.boxConfThreshold,
+              keypointConfThreshold: config.poseConfThreshold,
+              ballConfThreshold: config.ballConfThreshold,
+              ballSearchRoi: ballSearchRoi,
+            );
+            onCourtPoses = playerTracker.filterOnCourtPoses(poseRes.poses);
+            lastOnCourtPoses = onCourtPoses;
+            ballCandidates = balls;
+          } else {
+            if (shouldRunPose) {
+              final poseRes = await poseDetector.detect(
+                frameData.image,
+                roi: courtAnnotation.roi,
+                confThreshold: config.poseConfThreshold,
+              );
+              onCourtPoses = playerTracker.filterOnCourtPoses(poseRes.poses);
+              lastOnCourtPoses = onCourtPoses;
+            } else {
+              onCourtPoses = lastOnCourtPoses;
+              poseSkippedFrames++;
+            }
+
+            ballCandidates = await ballDetector.detect(
+              frameData.image,
+              roi: ballSearchRoi,
+              confThreshold: config.ballConfThreshold,
+            );
+          }
+
           final acceptedBall = shuttleTracker.processCandidates(
             ballCandidates,
             roi: courtAnnotation.roi,
@@ -275,6 +332,8 @@ class AnalysisPipeline {
             processedFrames: frameIndex,
             totalFrames: totalFrames,
             detectFrames: detectFrameCount,
+            poseSkippedFrames: poseSkippedFrames,
+            turboMode: config.turboMode,
             fpsProcessing: procFps,
             etaSeconds: eta,
             latestStats: cachedStats,
@@ -357,7 +416,8 @@ class AnalysisPipeline {
         corners: courtAnnotation.corners,
         roi: courtAnnotation.roi,
         midHeight: courtAnnotation.midHeight,
-        outputVideoPath: outVideoPath,
+        outputVideoPath:
+            generatedVideoPath ?? (config.skipVideoEncoding ? '' : outVideoPath),
         detectionsPath: detectionsPath,
       );
 
@@ -409,6 +469,8 @@ class AnalysisPipeline {
         durationSec:
             (totalFrames ?? _state.processedFrames) / (fps > 0 ? fps : 30.0),
         processingSec: sw.elapsedMilliseconds / 1000.0,
+        poseSkippedFrames: poseSkippedFrames,
+        turboMode: config.turboMode,
         annotatedVideoPath: generatedVideoPath,
         heatmapPath: heatmapPath,
         scatterPath: scatterPath,

@@ -115,6 +115,33 @@ class ShuttlecockTracker {
     return updateTrajectory(selected?.point, roi: roi);
   }
 
+  /// v1.01 动态局部搜球 ROI 预测：
+  /// 锁定球轨迹且连续丢失不超过 2 帧时，围绕线性预测位置生成局部搜索窗口；
+  /// 否则返回 `null` 以执行整帧搜索。
+  Rect2D? predictSearchRoi(
+    int frameWidth,
+    int frameHeight, {
+    double windowSize = 320.0,
+  }) {
+    if (_trajectory.isEmpty ||
+        _missingFrames > 2 ||
+        frameWidth <= 0 ||
+        frameHeight <= 0) {
+      return null;
+    }
+
+    final predicted = _predictNextPosition();
+    final expandedHalf = (windowSize * (1.0 + _missingFrames * 0.25)) / 2.0;
+    final x1 = (predicted.x - expandedHalf).clamp(0.0, frameWidth - 1.0);
+    final y1 = (predicted.y - expandedHalf).clamp(0.0, frameHeight - 1.0);
+    final x2 = (predicted.x + expandedHalf).clamp(x1 + 1.0, frameWidth.toDouble());
+    final y2 = (predicted.y + expandedHalf).clamp(y1 + 1.0, frameHeight.toDouble());
+    if (x2 - x1 < 64.0 || y2 - y1 < 64.0) {
+      return null;
+    }
+    return Rect2D(x1: x1, y1: y1, x2: x2, y2: y2);
+  }
+
   bool isPointInRoi(Point2D point, Rect2D? roi) {
     if (roi == null) return true;
     final padding =

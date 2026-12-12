@@ -21,6 +21,8 @@ class PipelineState {
     this.processedFrames = 0,
     this.totalFrames,
     this.detectFrames = 0,
+    this.poseSkippedFrames = 0,
+    this.turboMode = false,
     this.fpsProcessing = 0.0,
     this.etaSeconds,
     this.latestStats = MatchMovementSnapshot.empty,
@@ -38,6 +40,8 @@ class PipelineState {
   final int processedFrames;
   final int? totalFrames;
   final int detectFrames;
+  final int poseSkippedFrames;
+  final bool turboMode;
   final double fpsProcessing;
   final double? etaSeconds;
   final MatchMovementSnapshot latestStats;
@@ -60,6 +64,8 @@ class PipelineState {
     int? processedFrames,
     int? totalFrames,
     int? detectFrames,
+    int? poseSkippedFrames,
+    bool? turboMode,
     double? fpsProcessing,
     double? etaSeconds,
     MatchMovementSnapshot? latestStats,
@@ -77,6 +83,8 @@ class PipelineState {
       processedFrames: processedFrames ?? this.processedFrames,
       totalFrames: totalFrames ?? this.totalFrames,
       detectFrames: detectFrames ?? this.detectFrames,
+      poseSkippedFrames: poseSkippedFrames ?? this.poseSkippedFrames,
+      turboMode: turboMode ?? this.turboMode,
       fpsProcessing: fpsProcessing ?? this.fpsProcessing,
       etaSeconds: etaSeconds ?? this.etaSeconds,
       latestStats: latestStats ?? this.latestStats,
@@ -104,6 +112,8 @@ class PipelineRunResult {
     required this.courtAnnotation,
     required this.durationSec,
     required this.processingSec,
+    this.poseSkippedFrames = 0,
+    this.turboMode = false,
     this.annotatedVideoPath,
     this.heatmapPath,
     this.scatterPath,
@@ -118,6 +128,8 @@ class PipelineRunResult {
   final CourtAnnotation courtAnnotation;
   final double durationSec;
   final double processingSec;
+  final int poseSkippedFrames;
+  final bool turboMode;
   final String? annotatedVideoPath;
   final String? heatmapPath;
   final String? scatterPath;

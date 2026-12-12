@@ -5,16 +5,21 @@ import '../../domain/models/ball_models.dart';
 import '../../domain/models/point2d.dart';
 import '../../domain/models/pose_models.dart';
 
-/// Android 真机 ONNX Runtime Mobile 会话实现：
-/// - 通用张量接口 [run]（兼容 RTMPose 等多模型）
-/// - 零拷贝极速原生 YOLO 接口 [runYoloPoseOnCachedFrame] / [runYoloBallOnCachedFrame]
-///   直接在 Kotlin 层完成 Letterbox + ORT 推理 + NMS 过滤，每帧仅回传 <2KB 检测结果。
+/// Android 真机 ONNX Runtime Mobile 会话实现（v1.01 增强）：
+/// - 支持独立线程数配置（多核并行不互相争抢）
+/// - 支持双模型原生多核并行接口 [runParallelPoseAndBall]
+/// - 支持动态局部 ROI 追球 [runYoloBallOnCachedFrame(searchRoi: ...)]
 class AndroidOnnxSession implements OnnxSession {
+  AndroidOnnxSession({this.intraOpThreads});
+
   static const MethodChannel _channel =
       MethodChannel('com.goodbadminton/native_onnx');
 
+  final int? intraOpThreads;
   int? _sessionId;
   String _providerName = 'CPU (ARM NEON)';
+
+  int? get sessionId => _sessionId;
 
   @override
   String get backendName => 'ONNX Runtime Android ($_providerName)';
@@ -33,6 +38,7 @@ class AndroidOnnxSession implements OnnxSession {
       {
         'modelPath': modelPath,
         'provider': provider.name,
+        if (intraOpThreads != null) 'intraOpThreads': intraOpThreads,
       },
     );
     if (res == null || res['sessionId'] == null) {
@@ -40,6 +46,56 @@ class AndroidOnnxSession implements OnnxSession {
     }
     _sessionId = (res['sessionId'] as num).toInt();
     _providerName = (res['provider'] as String?) ?? 'CPU (ARM NEON)';
+  }
+
+  /// v1.01 双模型真正多核并行推理（一次 MethodChannel 并发跑完 Pose + Ball）。
+  static Future<(PoseDetectionResult, List<BallCandidate>)>
+      runParallelPoseAndBall({
+    required AndroidOnnxSession poseSession,
+    required AndroidOnnxSession ballSession,
+    Rect2D? poseRoi,
+    double boxConfThreshold = 0.25,
+    double keypointConfThreshold = 0.5,
+    double ballConfThreshold = 0.18,
+    Rect2D? ballSearchRoi,
+  }) async {
+    final pSid = poseSession.sessionId;
+    final bSid = ballSession.sessionId;
+    if (pSid == null || bSid == null) {
+      throw StateError('Both pose and ball AndroidOnnxSessions must be loaded');
+    }
+
+    final res = await _channel.invokeMapMethod<String, dynamic>(
+      'runParallelPoseAndBallOnCachedFrame',
+      {
+        'poseSessionId': pSid,
+        'ballSessionId': bSid,
+        'roiX1': poseRoi != null ? poseRoi.x1.floor() : 0,
+        'roiY1': poseRoi != null ? poseRoi.y1.floor() : 0,
+        'roiX2': poseRoi != null ? poseRoi.x2.ceil() : -1,
+        'roiY2': poseRoi != null ? poseRoi.y2.ceil() : -1,
+        'boxConf': boxConfThreshold,
+        'kpConf': keypointConfThreshold,
+        'ballConf': ballConfThreshold,
+        if (ballSearchRoi != null)
+          'ballSearchRoi': [
+            ballSearchRoi.x1.floor(),
+            ballSearchRoi.y1.floor(),
+            ballSearchRoi.x2.ceil(),
+            ballSearchRoi.y2.ceil(),
+          ],
+      },
+    );
+    if (res == null) {
+      return (PoseDetectionResult.empty, const <BallCandidate>[]);
+    }
+
+    final poseMap = Map<String, dynamic>.from(res['pose'] as Map);
+    final ballsRaw = (res['balls'] as List<dynamic>?) ?? const [];
+    return (
+      _parsePoseResponse(poseMap, poseSession.backendName),
+      _parseBallResponse(ballsRaw),
+    );
   }
 
   /// 零拷贝原生 YOLO11-Pose 推理（直接读取原生解码器缓存帧）。
@@ -66,7 +122,41 @@ class AndroidOnnxSession implements OnnxSession {
       },
     );
     if (res == null) return PoseDetectionResult.empty;
+    return _parsePoseResponse(res, backendName);
+  }
 
+  /// 零拷贝原生 YOLO11-Ball 推理（支持动态局部 ROI 搜索与自动全图回退）。
+  Future<List<BallCandidate>> runYoloBallOnCachedFrame({
+    double confThreshold = 0.18,
+    Rect2D? searchRoi,
+  }) async {
+    final sid = _sessionId;
+    if (sid == null) {
+      throw StateError('AndroidOnnxSession is not loaded');
+    }
+
+    final rawList = await _channel.invokeListMethod<dynamic>(
+      'runYoloBallOnCachedFrame',
+      {
+        'sessionId': sid,
+        'conf': confThreshold,
+        if (searchRoi != null)
+          'searchRoi': [
+            searchRoi.x1.floor(),
+            searchRoi.y1.floor(),
+            searchRoi.x2.ceil(),
+            searchRoi.y2.ceil(),
+          ],
+      },
+    );
+    if (rawList == null) return const [];
+    return _parseBallResponse(rawList);
+  }
+
+  static PoseDetectionResult _parsePoseResponse(
+    Map<String, dynamic> res,
+    String backend,
+  ) {
     final ms = (res['ms'] as num?)?.toDouble() ?? 0.0;
     final rawPoses = (res['poses'] as List<dynamic>?) ?? const [];
     final poses = <PlayerPose>[];
@@ -106,28 +196,11 @@ class AndroidOnnxSession implements OnnxSession {
     return PoseDetectionResult(
       poses: poses,
       inferenceTimeMs: ms,
-      backendName: backendName,
+      backendName: backend,
     );
   }
 
-  /// 零拷贝原生 YOLO11-Ball 推理（直接读取原生解码器缓存帧）。
-  Future<List<BallCandidate>> runYoloBallOnCachedFrame({
-    double confThreshold = 0.18,
-  }) async {
-    final sid = _sessionId;
-    if (sid == null) {
-      throw StateError('AndroidOnnxSession is not loaded');
-    }
-
-    final rawList = await _channel.invokeListMethod<dynamic>(
-      'runYoloBallOnCachedFrame',
-      {
-        'sessionId': sid,
-        'conf': confThreshold,
-      },
-    );
-    if (rawList == null) return const [];
-
+  static List<BallCandidate> _parseBallResponse(List<dynamic> rawList) {
     return rawList.map((item) {
       final map = Map<String, dynamic>.from(item as Map);
       return BallCandidate(

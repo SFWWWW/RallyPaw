@@ -29,6 +29,9 @@ class DesktopOnnxSession implements OnnxSession {
   Future<void> dispose() async {}
 }
 
-OnnxSession createDefaultOnnxSession({String defaultOutputName = 'output0'}) {
+OnnxSession createDefaultOnnxSession({
+  String defaultOutputName = 'output0',
+  int? intraOpThreads,
+}) {
   return DesktopOnnxSession();
 }

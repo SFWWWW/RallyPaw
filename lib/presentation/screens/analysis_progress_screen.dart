@@ -73,6 +73,27 @@ class AnalysisProgressScreen extends ConsumerWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                      if (st.turboMode) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.courtGreen.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text(
+                            '⚡ TURBO',
+                            style: TextStyle(
+                              color: AppColors.courtGreen,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ],
@@ -107,6 +128,13 @@ class AnalysisProgressScreen extends ConsumerWidget {
                     label: s.t('rally'),
                     value: '${st.latestStats.rallyCount}',
                   ),
+                  if (st.turboMode || st.poseSkippedFrames > 0) ...[
+                    const SizedBox(height: 8),
+                    _MetricRow(
+                      label: s.t('turbo_pose_skipped'),
+                      value: '${st.poseSkippedFrames}',
+                    ),
+                  ],
                 ],
               ),
             ),

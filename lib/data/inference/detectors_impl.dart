@@ -120,10 +120,11 @@ class YoloBallDetector implements BallDetector {
   }) async {
     if (!session.isLoaded) await initialize();
 
-    // 零拷贝原生加速路径
+    // 零拷贝原生加速路径（支持 v1.01 动态局部 ROI 搜索与原生全图回退）
     if (image.bytes.isEmpty && session is AndroidOnnxSession) {
       return (session as AndroidOnnxSession).runYoloBallOnCachedFrame(
         confThreshold: confThreshold,
+        searchRoi: roi,
       );
     }
 

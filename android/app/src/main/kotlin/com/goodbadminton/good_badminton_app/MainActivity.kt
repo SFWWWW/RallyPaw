@@ -40,11 +40,14 @@ class MainActivity : FlutterActivity() {
 
     private val mediaExecutor = Executors.newSingleThreadExecutor()
     private val onnxExecutor = Executors.newSingleThreadExecutor()
+    private val poseExecutor = Executors.newSingleThreadExecutor()
+    private val ballExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val ortEnv: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
     private val sessions = ConcurrentHashMap<Int, OrtSession>()
     private val sessionProviders = ConcurrentHashMap<Int, String>()
+    private val sessionBuffers = ConcurrentHashMap<Int, FloatArray>()
     private val nextSessionId = AtomicInteger(1)
 
     // 用于单帧滑块预览的 MediaMetadataRetriever
@@ -62,9 +65,6 @@ class MainActivity : FlutterActivity() {
     private var templateNormGray: FloatArray? = null
     @Volatile
     private var templateNormDenom: Double = 0.0
-
-    // 复用 640x640x3 FloatBuffer 避免每帧反复分配 5MB GC 压力
-    private val reusableYoloBuffer = FloatArray(3 * 640 * 640)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -95,9 +95,10 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "loadModel" -> handleLoadModel(call, result)
                     "runInference" -> handleRunInference(call, result)
-                    // 零拷贝极速原生 YOLO 推理接口（预处理 + ORT + 置信度过滤全在原生完成）
+                    // 零拷贝极速原生 YOLO 推理接口（支持单跑与双模型并行 + 动态局部球 ROI）
                     "runYoloPoseOnCachedFrame" -> handleRunYoloPoseOnCachedFrame(call, result)
                     "runYoloBallOnCachedFrame" -> handleRunYoloBallOnCachedFrame(call, result)
+                    "runParallelPoseAndBallOnCachedFrame" -> handleRunParallelPoseAndBallOnCachedFrame(call, result)
                     "releaseModel" -> handleReleaseModel(call, result)
                     else -> result.notImplemented()
                 }
@@ -113,8 +114,11 @@ class MainActivity : FlutterActivity() {
         latestDecodedFrame = null
         sessions.values.forEach { runCatching { it.close() } }
         sessions.clear()
+        sessionBuffers.clear()
         mediaExecutor.shutdownNow()
         onnxExecutor.shutdownNow()
+        poseExecutor.shutdownNow()
+        ballExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -579,6 +583,7 @@ class MainActivity : FlutterActivity() {
     private fun handleLoadModel(call: MethodCall, result: MethodChannel.Result) {
         val modelPath = call.argument<String>("modelPath")
         val providerPref = call.argument<String>("provider") ?: "auto"
+        val requestedThreads = (call.argument<Number>("intraOpThreads"))?.toInt()
         if (modelPath.isNullOrEmpty()) {
             result.error("INVALID_ARGS", "modelPath is required", null)
             return
@@ -587,11 +592,12 @@ class MainActivity : FlutterActivity() {
         onnxExecutor.execute {
             try {
                 val opts = OrtSession.SessionOptions()
-                val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
-                opts.setIntraOpNumThreads(cores)
+                val availCores = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+                val threads = (requestedThreads ?: availCores.coerceAtMost(4)).coerceIn(1, availCores)
+                opts.setIntraOpNumThreads(threads)
                 opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
 
-                var activeProvider = "CPU (ARM NEON x$cores)"
+                var activeProvider = "CPU (ARM NEON x$threads)"
                 if ((providerPref == "gpuOrNpu" || providerPref == "auto") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     runCatching {
                         opts.addNnapi()
@@ -603,6 +609,7 @@ class MainActivity : FlutterActivity() {
                 val id = nextSessionId.getAndIncrement()
                 sessions[id] = session
                 sessionProviders[id] = activeProvider
+                sessionBuffers[id] = FloatArray(3 * 640 * 640)
 
                 replySuccess(
                     result,
@@ -618,10 +625,49 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * 零拷贝原生 YOLO11-Pose 推理：
-     * 直接读取 latestDecodedFrame + ROI 裁剪 + 原生 640x640 Letterbox + ORT + NMS/过滤，
-     * 仅返回高置信度人体列表（~1KB），避免 13MB/帧跨 Channel 拷贝。
+     * 双模型真正多核并行推理：Pose 与 Ball 在两个独立原生线程池并发执行，单次 MethodChannel 合并返回。
      */
+    private fun handleRunParallelPoseAndBallOnCachedFrame(call: MethodCall, result: MethodChannel.Result) {
+        val poseSessionId = call.argument<Int>("poseSessionId") ?: -1
+        val ballSessionId = call.argument<Int>("ballSessionId") ?: -1
+        val roiX1 = (call.argument<Number>("roiX1") ?: 0).toInt()
+        val roiY1 = (call.argument<Number>("roiY1") ?: 0).toInt()
+        val roiX2 = (call.argument<Number>("roiX2") ?: -1).toInt()
+        val roiY2 = (call.argument<Number>("roiY2") ?: -1).toInt()
+        val boxConfThresh = (call.argument<Number>("boxConf") ?: 0.25).toFloat()
+        val kpConfThresh = (call.argument<Number>("kpConf") ?: 0.50).toFloat()
+        val ballConfThresh = (call.argument<Number>("ballConf") ?: 0.18).toFloat()
+        val ballSearchRoi = parseIntRect(call.argument<List<Number>>("ballSearchRoi"))
+
+        onnxExecutor.execute {
+            val frame = latestDecodedFrame
+            if (frame == null || !sessions.containsKey(poseSessionId) || !sessions.containsKey(ballSessionId)) {
+                replyError(result, "INVALID_STATE", "Session or cached frame missing")
+                return@execute
+            }
+
+            try {
+                val poseFuture = poseExecutor.submit<Map<String, Any>> {
+                    executeYoloPose(poseSessionId, frame, roiX1, roiY1, roiX2, roiY2, boxConfThresh, kpConfThresh)
+                }
+                val ballFuture = ballExecutor.submit<List<Map<String, Any>>> {
+                    executeYoloBall(ballSessionId, frame, ballConfThresh, ballSearchRoi)
+                }
+                val poseMap = poseFuture.get()
+                val ballsList = ballFuture.get()
+                replySuccess(
+                    result,
+                    mapOf(
+                        "pose" to poseMap,
+                        "balls" to ballsList,
+                    )
+                )
+            } catch (e: Exception) {
+                replyError(result, "PARALLEL_INFER_FAILED", e.message)
+            }
+        }
+    }
+
     private fun handleRunYoloPoseOnCachedFrame(call: MethodCall, result: MethodChannel.Result) {
         val sessionId = call.argument<Int>("sessionId") ?: -1
         val roiX1 = (call.argument<Number>("roiX1") ?: 0).toInt()
@@ -631,206 +677,261 @@ class MainActivity : FlutterActivity() {
         val boxConfThresh = (call.argument<Number>("boxConf") ?: 0.25).toFloat()
         val kpConfThresh = (call.argument<Number>("kpConf") ?: 0.50).toFloat()
 
-        onnxExecutor.execute {
-            val session = sessions[sessionId]
+        poseExecutor.execute {
             val frame = latestDecodedFrame
-            if (session == null || frame == null) {
+            if (frame == null || !sessions.containsKey(sessionId)) {
                 replyError(result, "INVALID_STATE", "Session or cached frame missing")
                 return@execute
             }
-
             try {
-                val t0 = System.nanoTime()
-                val x1 = roiX1.coerceIn(0, frame.width - 1)
-                val y1 = roiY1.coerceIn(0, frame.height - 1)
-                val x2 = (if (roiX2 > 0) roiX2 else frame.width).coerceIn(x1 + 1, frame.width)
-                val y2 = (if (roiY2 > 0) roiY2 else frame.height).coerceIn(y1 + 1, frame.height)
-                val cropW = x2 - x1
-                val cropH = y2 - y1
-
-                val lb = fillYoloLetterbox(frame.rgbBytes, frame.width, x1, y1, cropW, cropH)
-                val tensor = OnnxTensor.createTensor(
-                    ortEnv,
-                    FloatBuffer.wrap(reusableYoloBuffer),
-                    longArrayOf(1L, 3L, 640L, 640L)
+                replySuccess(
+                    result,
+                    executeYoloPose(sessionId, frame, roiX1, roiY1, roiX2, roiY2, boxConfThresh, kpConfThresh)
                 )
-
-                val detections = ArrayList<Map<String, Any>>()
-                tensor.use { inTensor ->
-                    session.run(mapOf("images" to inTensor)).use { outputs ->
-                        val outTensor = (outputs["output0"].orElse(null) ?: outputs.first().value) as OnnxTensor
-                        val shape = outTensor.info.shape
-                        val channels = shape[1].toInt()
-                        val anchors = shape[2].toInt()
-                        val fb = outTensor.floatBuffer
-                        val data = FloatArray(channels * anchors)
-                        fb.get(data)
-
-                        val rawList = ArrayList<FloatArray>()
-                        for (i in 0 until anchors) {
-                            val conf = data[4 * anchors + i]
-                            if (conf < boxConfThresh) continue
-                            val rec = FloatArray(56)
-                            for (c in 0 until 56) {
-                                rec[c] = data[c * anchors + i]
-                            }
-                            rawList.add(rec)
-                        }
-
-                        // NMS (IoU 0.45)
-                        rawList.sortByDescending { it[4] }
-                        val kept = ArrayList<FloatArray>()
-                        for (cur in rawList) {
-                            var suppressed = false
-                            for (k in kept) {
-                                if (boxIouCxCyWh(cur, k) > 0.45f) {
-                                    suppressed = true
-                                    break
-                                }
-                            }
-                            if (!suppressed) kept.add(cur)
-                        }
-
-                        for (rec in kept) {
-                            val cx = rec[0]
-                            val cy = rec[1]
-                            val bw = rec[2]
-                            val bh = rec[3]
-                            val bx1 = ((cx - bw / 2f - lb.padX) / lb.scale).coerceIn(0f, cropW.toFloat()) + x1
-                            val by1 = ((cy - bh / 2f - lb.padY) / lb.scale).coerceIn(0f, cropH.toFloat()) + y1
-                            val bx2 = ((cx + bw / 2f - lb.padX) / lb.scale).coerceIn(0f, cropW.toFloat()) + x1
-                            val by2 = ((cy + bh / 2f - lb.padY) / lb.scale).coerceIn(0f, cropH.toFloat()) + y1
-
-                            val kps = DoubleArray(17 * 3)
-                            for (k in 0 until 17) {
-                                val kx = rec[5 + k * 3]
-                                val ky = rec[5 + k * 3 + 1]
-                                val ks = rec[5 + k * 3 + 2]
-                                if (ks < kpConfThresh) {
-                                    kps[k * 3] = 0.0
-                                    kps[k * 3 + 1] = 0.0
-                                    kps[k * 3 + 2] = ks.toDouble()
-                                } else {
-                                    kps[k * 3] = (((kx - lb.padX) / lb.scale).coerceIn(0f, cropW.toFloat()) + x1).toDouble()
-                                    kps[k * 3 + 1] = (((ky - lb.padY) / lb.scale).coerceIn(0f, cropH.toFloat()) + y1).toDouble()
-                                    kps[k * 3 + 2] = ks.toDouble()
-                                }
-                            }
-                            detections.add(
-                                mapOf(
-                                    "score" to rec[4].toDouble(),
-                                    "bbox" to doubleArrayOf(bx1.toDouble(), by1.toDouble(), bx2.toDouble(), by2.toDouble()),
-                                    "kps" to kps,
-                                )
-                            )
-                        }
-                    }
-                }
-                val ms = (System.nanoTime() - t0) / 1_000_000.0
-                replySuccess(result, mapOf("poses" to detections, "ms" to ms))
             } catch (e: Exception) {
                 replyError(result, "FAST_POSE_FAILED", e.message)
             }
         }
     }
 
-    /**
-     * 零拷贝原生 YOLO11-Ball 推理：整帧 Letterbox 640x640 -> ORT -> NMS 筛选候选球框。
-     */
     private fun handleRunYoloBallOnCachedFrame(call: MethodCall, result: MethodChannel.Result) {
         val sessionId = call.argument<Int>("sessionId") ?: -1
         val confThresh = (call.argument<Number>("conf") ?: 0.18).toFloat()
+        val searchRoi = parseIntRect(call.argument<List<Number>>("searchRoi"))
 
-        onnxExecutor.execute {
-            val session = sessions[sessionId]
+        ballExecutor.execute {
             val frame = latestDecodedFrame
-            if (session == null || frame == null) {
+            if (frame == null || !sessions.containsKey(sessionId)) {
                 replyError(result, "INVALID_STATE", "Session or cached frame missing")
                 return@execute
             }
-
             try {
-                val lb = fillYoloLetterbox(frame.rgbBytes, frame.width, 0, 0, frame.width, frame.height)
-                val tensor = OnnxTensor.createTensor(
-                    ortEnv,
-                    FloatBuffer.wrap(reusableYoloBuffer),
-                    longArrayOf(1L, 3L, 640L, 640L)
-                )
-
-                val candidates = ArrayList<Map<String, Any>>()
-                val frameArea = max(1.0, (frame.width * frame.height).toDouble())
-
-                tensor.use { inTensor ->
-                    session.run(mapOf("images" to inTensor)).use { outputs ->
-                        val outTensor = (outputs["output0"].orElse(null) ?: outputs.first().value) as OnnxTensor
-                        val shape = outTensor.info.shape
-                        val channels = shape[1].toInt()
-                        val anchors = shape[2].toInt()
-                        val fb = outTensor.floatBuffer
-                        val data = FloatArray(channels * anchors)
-                        fb.get(data)
-
-                        val rawList = ArrayList<FloatArray>()
-                        for (i in 0 until anchors) {
-                            val conf = data[4 * anchors + i]
-                            if (conf < confThresh) continue
-                            rawList.add(
-                                floatArrayOf(
-                                    data[0 * anchors + i],
-                                    data[1 * anchors + i],
-                                    data[2 * anchors + i],
-                                    data[3 * anchors + i],
-                                    conf
-                                )
-                            )
-                        }
-
-                        rawList.sortByDescending { it[4] }
-                        val kept = ArrayList<FloatArray>()
-                        for (cur in rawList) {
-                            var suppressed = false
-                            for (k in kept) {
-                                if (boxIouCxCyWh(cur, k) > 0.45f) {
-                                    suppressed = true
-                                    break
-                                }
-                            }
-                            if (!suppressed) kept.add(cur)
-                        }
-
-                        for (rec in kept) {
-                            val bw = (rec[2] / lb.scale).toDouble()
-                            val bh = (rec[3] / lb.scale).toDouble()
-                            if (bw <= 0.0 || bh <= 0.0) continue
-                            val ox = floor(((rec[0] - lb.padX) / lb.scale).coerceIn(0f, frame.width.toFloat()).toDouble())
-                            val oy = floor(((rec[1] - lb.padY) / lb.scale).coerceIn(0f, frame.height.toFloat()).toDouble())
-                            candidates.add(
-                                mapOf(
-                                    "x" to ox,
-                                    "y" to oy,
-                                    "conf" to rec[4].toDouble(),
-                                    "w" to bw,
-                                    "h" to bh,
-                                    "areaRatio" to (bw * bh) / frameArea,
-                                    "aspectRatio" to max(bw / bh, bh / bw),
-                                )
-                            )
-                        }
-                    }
-                }
-                replySuccess(result, candidates)
+                replySuccess(result, executeYoloBall(sessionId, frame, confThresh, searchRoi))
             } catch (e: Exception) {
                 replyError(result, "FAST_BALL_FAILED", e.message)
             }
         }
     }
 
+    private fun parseIntRect(raw: List<Number>?): IntArray? {
+        if (raw == null || raw.size != 4) return null
+        return intArrayOf(raw[0].toInt(), raw[1].toInt(), raw[2].toInt(), raw[3].toInt())
+    }
+
+    private fun executeYoloPose(
+        sessionId: Int,
+        frame: SequentialVideoDecoder.DecodedFrame,
+        roiX1: Int,
+        roiY1: Int,
+        roiX2: Int,
+        roiY2: Int,
+        boxConfThresh: Float,
+        kpConfThresh: Float,
+    ): Map<String, Any> {
+        val session = sessions[sessionId]!!
+        val buf = sessionBuffers.getOrPut(sessionId) { FloatArray(3 * 640 * 640) }
+        val t0 = System.nanoTime()
+
+        val x1 = roiX1.coerceIn(0, frame.width - 1)
+        val y1 = roiY1.coerceIn(0, frame.height - 1)
+        val x2 = (if (roiX2 > 0) roiX2 else frame.width).coerceIn(x1 + 1, frame.width)
+        val y2 = (if (roiY2 > 0) roiY2 else frame.height).coerceIn(y1 + 1, frame.height)
+        val cropW = x2 - x1
+        val cropH = y2 - y1
+
+        val lb = fillYoloLetterbox(buf, frame.rgbBytes, frame.width, x1, y1, cropW, cropH)
+        val tensor = OnnxTensor.createTensor(
+            ortEnv,
+            FloatBuffer.wrap(buf),
+            longArrayOf(1L, 3L, 640L, 640L)
+        )
+
+        val detections = ArrayList<Map<String, Any>>()
+        tensor.use { inTensor ->
+            session.run(mapOf("images" to inTensor)).use { outputs ->
+                val outTensor = (outputs["output0"].orElse(null) ?: outputs.first().value) as OnnxTensor
+                val shape = outTensor.info.shape
+                val channels = shape[1].toInt()
+                val anchors = shape[2].toInt()
+                val fb = outTensor.floatBuffer
+                val data = FloatArray(channels * anchors)
+                fb.get(data)
+
+                val rawList = ArrayList<FloatArray>()
+                for (i in 0 until anchors) {
+                    val conf = data[4 * anchors + i]
+                    if (conf < boxConfThresh) continue
+                    val rec = FloatArray(56)
+                    for (c in 0 until 56) {
+                        rec[c] = data[c * anchors + i]
+                    }
+                    rawList.add(rec)
+                }
+
+                rawList.sortByDescending { it[4] }
+                val kept = ArrayList<FloatArray>()
+                for (cur in rawList) {
+                    var suppressed = false
+                    for (k in kept) {
+                        if (boxIouCxCyWh(cur, k) > 0.45f) {
+                            suppressed = true
+                            break
+                        }
+                    }
+                    if (!suppressed) kept.add(cur)
+                }
+
+                for (rec in kept) {
+                    val cx = rec[0]
+                    val cy = rec[1]
+                    val bw = rec[2]
+                    val bh = rec[3]
+                    val bx1 = ((cx - bw / 2f - lb.padX) / lb.scale).coerceIn(0f, cropW.toFloat()) + x1
+                    val by1 = ((cy - bh / 2f - lb.padY) / lb.scale).coerceIn(0f, cropH.toFloat()) + y1
+                    val bx2 = ((cx + bw / 2f - lb.padX) / lb.scale).coerceIn(0f, cropW.toFloat()) + x1
+                    val by2 = ((cy + bh / 2f - lb.padY) / lb.scale).coerceIn(0f, cropH.toFloat()) + y1
+
+                    val kps = DoubleArray(17 * 3)
+                    for (k in 0 until 17) {
+                        val kx = rec[5 + k * 3]
+                        val ky = rec[5 + k * 3 + 1]
+                        val ks = rec[5 + k * 3 + 2]
+                        if (ks < kpConfThresh) {
+                            kps[k * 3] = 0.0
+                            kps[k * 3 + 1] = 0.0
+                            kps[k * 3 + 2] = ks.toDouble()
+                        } else {
+                            kps[k * 3] = (((kx - lb.padX) / lb.scale).coerceIn(0f, cropW.toFloat()) + x1).toDouble()
+                            kps[k * 3 + 1] = (((ky - lb.padY) / lb.scale).coerceIn(0f, cropH.toFloat()) + y1).toDouble()
+                            kps[k * 3 + 2] = ks.toDouble()
+                        }
+                    }
+                    detections.add(
+                        mapOf(
+                            "score" to rec[4].toDouble(),
+                            "bbox" to doubleArrayOf(bx1.toDouble(), by1.toDouble(), bx2.toDouble(), by2.toDouble()),
+                            "kps" to kps,
+                        )
+                    )
+                }
+            }
+        }
+        val ms = (System.nanoTime() - t0) / 1_000_000.0
+        return mapOf("poses" to detections, "ms" to ms)
+    }
+
+    /**
+     * 动态局部 ROI 追球：若提供了预测局部搜索框 searchRoi，先在局部窗口推理（放大高速小球），
+     * 若未找到候选球则自动无缝回退整帧搜索，保证召回率不下降。
+     */
+    private fun executeYoloBall(
+        sessionId: Int,
+        frame: SequentialVideoDecoder.DecodedFrame,
+        confThresh: Float,
+        searchRoi: IntArray?,
+    ): List<Map<String, Any>> {
+        if (searchRoi != null) {
+            val rx1 = searchRoi[0].coerceIn(0, frame.width - 1)
+            val ry1 = searchRoi[1].coerceIn(0, frame.height - 1)
+            val rx2 = searchRoi[2].coerceIn(rx1 + 1, frame.width)
+            val ry2 = searchRoi[3].coerceIn(ry1 + 1, frame.height)
+            if (rx2 - rx1 >= 64 && ry2 - ry1 >= 64 && (rx2 - rx1 < frame.width - 16 || ry2 - ry1 < frame.height - 16)) {
+                val localHits = runSingleYoloBallCrop(sessionId, frame, confThresh, rx1, ry1, rx2 - rx1, ry2 - ry1)
+                if (localHits.isNotEmpty()) return localHits
+            }
+        }
+        return runSingleYoloBallCrop(sessionId, frame, confThresh, 0, 0, frame.width, frame.height)
+    }
+
+    private fun runSingleYoloBallCrop(
+        sessionId: Int,
+        frame: SequentialVideoDecoder.DecodedFrame,
+        confThresh: Float,
+        cropX: Int,
+        cropY: Int,
+        cropW: Int,
+        cropH: Int,
+    ): List<Map<String, Any>> {
+        val session = sessions[sessionId]!!
+        val buf = sessionBuffers.getOrPut(sessionId) { FloatArray(3 * 640 * 640) }
+        val lb = fillYoloLetterbox(buf, frame.rgbBytes, frame.width, cropX, cropY, cropW, cropH)
+        val tensor = OnnxTensor.createTensor(
+            ortEnv,
+            FloatBuffer.wrap(buf),
+            longArrayOf(1L, 3L, 640L, 640L)
+        )
+
+        val candidates = ArrayList<Map<String, Any>>()
+        val frameArea = max(1.0, (frame.width * frame.height).toDouble())
+
+        tensor.use { inTensor ->
+            session.run(mapOf("images" to inTensor)).use { outputs ->
+                val outTensor = (outputs["output0"].orElse(null) ?: outputs.first().value) as OnnxTensor
+                val shape = outTensor.info.shape
+                val channels = shape[1].toInt()
+                val anchors = shape[2].toInt()
+                val fb = outTensor.floatBuffer
+                val data = FloatArray(channels * anchors)
+                fb.get(data)
+
+                val rawList = ArrayList<FloatArray>()
+                for (i in 0 until anchors) {
+                    val conf = data[4 * anchors + i]
+                    if (conf < confThresh) continue
+                    rawList.add(
+                        floatArrayOf(
+                            data[0 * anchors + i],
+                            data[1 * anchors + i],
+                            data[2 * anchors + i],
+                            data[3 * anchors + i],
+                            conf
+                        )
+                    )
+                }
+
+                rawList.sortByDescending { it[4] }
+                val kept = ArrayList<FloatArray>()
+                for (cur in rawList) {
+                    var suppressed = false
+                    for (k in kept) {
+                        if (boxIouCxCyWh(cur, k) > 0.45f) {
+                            suppressed = true
+                            break
+                        }
+                    }
+                    if (!suppressed) kept.add(cur)
+                }
+
+                for (rec in kept) {
+                    val bw = (rec[2] / lb.scale).toDouble()
+                    val bh = (rec[3] / lb.scale).toDouble()
+                    if (bw <= 0.0 || bh <= 0.0) continue
+                    val ox = floor((((rec[0] - lb.padX) / lb.scale).coerceIn(0f, cropW.toFloat()) + cropX).toDouble())
+                    val oy = floor((((rec[1] - lb.padY) / lb.scale).coerceIn(0f, cropH.toFloat()) + cropY).toDouble())
+                    candidates.add(
+                        mapOf(
+                            "x" to ox,
+                            "y" to oy,
+                            "conf" to rec[4].toDouble(),
+                            "w" to bw,
+                            "h" to bh,
+                            "areaRatio" to (bw * bh) / frameArea,
+                            "aspectRatio" to max(bw / bh, bh / bw),
+                        )
+                    )
+                }
+            }
+        }
+        return candidates
+    }
+
     private data class LbParams(val scale: Float, val padX: Float, val padY: Float)
 
     /**
-     * 高性能整数查表 Letterbox 预处理（填充 reusableYoloBuffer [1,3,640,640] RGB 0..1）。
+     * 高性能整数查表 Letterbox 预处理（填充指定会话独立缓冲区 [1,3,640,640] RGB 0..1）。
      */
     private fun fillYoloLetterbox(
+        buffer: FloatArray,
         rgb: ByteArray,
         strideW: Int,
         roiX: Int,
@@ -841,7 +942,7 @@ class MainActivity : FlutterActivity() {
         val target = 640
         val plane = target * target
         val fillVal = 114f / 255f
-        reusableYoloBuffer.fill(fillVal)
+        buffer.fill(fillVal)
 
         val scale = min(target.toFloat() / cropW.toFloat(), target.toFloat() / cropH.toFloat())
         val newW = (cropW * scale).roundToInt().coerceIn(1, target)
@@ -861,9 +962,9 @@ class MainActivity : FlutterActivity() {
             for (dx in 0 until newW) {
                 val pIdx = (srcRow + xMap[dx]) * 3
                 val dstIdx = dstRow + dx
-                reusableYoloBuffer[dstIdx] = (rgb[pIdx].toInt() and 0xFF) * inv255
-                reusableYoloBuffer[plane + dstIdx] = (rgb[pIdx + 1].toInt() and 0xFF) * inv255
-                reusableYoloBuffer[2 * plane + dstIdx] = (rgb[pIdx + 2].toInt() and 0xFF) * inv255
+                buffer[dstIdx] = (rgb[pIdx].toInt() and 0xFF) * inv255
+                buffer[plane + dstIdx] = (rgb[pIdx + 1].toInt() and 0xFF) * inv255
+                buffer[2 * plane + dstIdx] = (rgb[pIdx + 2].toInt() and 0xFF) * inv255
             }
         }
 
@@ -953,6 +1054,7 @@ class MainActivity : FlutterActivity() {
         onnxExecutor.execute {
             sessions.remove(sessionId)?.let { runCatching { it.close() } }
             sessionProviders.remove(sessionId)
+            sessionBuffers.remove(sessionId)
             replySuccess(result, true)
         }
     }
