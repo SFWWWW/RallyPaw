@@ -280,6 +280,12 @@ class AnalysisConfigScreen extends ConsumerWidget {
                       updateConfig(cfg.copyWith(showPlayerStats: v)),
                 ),
                 SwitchListTile(
+                  title: Text(s.t('opt_shot_speed_box')),
+                  value: cfg.showShotSpeedBox,
+                  onChanged: (v) =>
+                      updateConfig(cfg.copyWith(showShotSpeedBox: v)),
+                ),
+                SwitchListTile(
                   title: Text(s.t('opt_pose_roi')),
                   value: cfg.showPoseRoi,
                   onChanged: (v) => updateConfig(cfg.copyWith(showPoseRoi: v)),

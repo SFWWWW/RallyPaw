@@ -147,6 +147,19 @@ class DataExportScreen extends ConsumerWidget {
                   ),
                 ),
                 _ExportTile(
+                  icon: Icons.bolt_rounded,
+                  actionIcon: Icons.save_alt_rounded,
+                  title: s.t('export_shuttle_speed_png'),
+                  path: result.shuttleSpeedPath,
+                  onTap: (p) => _exportItem(
+                    context,
+                    ref,
+                    s.t('export_success'),
+                    p,
+                    saveAsGalleryVideo: false,
+                  ),
+                ),
+                _ExportTile(
                   icon: Icons.insights_outlined,
                   actionIcon: Icons.copy_rounded,
                   title: s.t('export_shot_analytics_json'),

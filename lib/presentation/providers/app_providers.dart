@@ -327,6 +327,7 @@ class PipelineController extends StateNotifier<PipelineState> {
           landingZonesPath: result.landingZonesPath,
           hitPointsPath: result.hitPointsPath,
           playerHitPositionsPath: result.playerHitPositionsPath,
+          shuttleSpeedPath: result.shuttleSpeedPath,
           shotAnalyticsPath: result.shotAnalyticsPath,
           upperTotalDistance: result.finalStats.upper.matchDistance,
           lowerTotalDistance: result.finalStats.lower.matchDistance,
@@ -444,6 +445,7 @@ Future<PipelineRunResult> loadHistoryAsResult(AnalysisHistoryItem item) async {
     landingZonesPath: item.landingZonesPath,
     hitPointsPath: item.hitPointsPath,
     playerHitPositionsPath: item.playerHitPositionsPath,
+    shuttleSpeedPath: item.shuttleSpeedPath,
     shotAnalyticsPath: item.shotAnalyticsPath,
   );
 }

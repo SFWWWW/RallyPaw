@@ -7,6 +7,7 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -342,6 +343,12 @@ class AnnotatedVideoEncoder(
         if (hudLines != null && hudLines.isNotEmpty()) {
             drawStatsHud(canvas, hudLines)
         }
+
+        // 8. v1.04 左下角独立实时击球球速框（每次击球后刷新为当前击球后初速）
+        val shotSpeedBox = overlay["shotSpeedBox"] as? Map<String, Any?>
+        if (shotSpeedBox != null) {
+            drawShotSpeedBox(canvas, shotSpeedBox)
+        }
     }
 
     private fun drawPointTrail(
@@ -443,6 +450,81 @@ class AnnotatedVideoEncoder(
             canvas.drawText(clean, boxRect.left + pad, y, textPaint)
             y += lineH
         }
+    }
+
+    private fun drawShotSpeedBox(canvas: Canvas, box: Map<String, Any?>) {
+        val scale = (videoHeight / 540f).coerceIn(0.68f, 1.8f)
+        val title = (box["title"] as? String) ?: "SHOT SPEED"
+        val speedText = (box["speedText"] as? String) ?: "-- km/h"
+        val hitterSide = (box["hitterSide"] as? String) ?: ""
+        val hitterLabel = (box["hitterLabel"] as? String) ?: ""
+        val hasSpeed = (box["hasSpeed"] as? Boolean) ?: false
+
+        val pad = 9f * scale
+        val stripeW = 4f * scale
+
+        textPaint.typeface = Typeface.DEFAULT
+        textPaint.textSize = 11.5f * scale
+        val titleW = textPaint.measureText(title)
+
+        textPaint.typeface = Typeface.DEFAULT_BOLD
+        textPaint.textSize = 20f * scale
+        val speedW = textPaint.measureText(speedText)
+
+        textPaint.typeface = Typeface.DEFAULT
+        textPaint.textSize = 11f * scale
+        val subW = if (hitterLabel.isNotEmpty()) textPaint.measureText(hitterLabel) else 0f
+
+        val contentW = max(max(titleW, speedW), subW)
+        val boxW = max(112f * scale, contentW + pad * 2f + stripeW + 4f * scale)
+        val boxH = (if (hitterLabel.isNotEmpty()) 58f else 44f) * scale
+
+        val margin = 10f * scale
+        val rect = RectF(
+            margin,
+            videoHeight.toFloat() - margin - boxH,
+            margin + boxW,
+            videoHeight.toFloat() - margin
+        )
+        canvas.drawRoundRect(rect, 8f * scale, 8f * scale, hudBgPaint)
+
+        val accentColor = when (hitterSide) {
+            "upper" -> Color.rgb(0, 255, 255)
+            "lower" -> Color.rgb(255, 110, 255)
+            else -> Color.rgb(0, 230, 118)
+        }
+        fillPaint.color = accentColor
+        canvas.drawRoundRect(
+            RectF(rect.left + 3f * scale, rect.top + 6f * scale, rect.left + 3f * scale + stripeW, rect.bottom - 6f * scale),
+            2f * scale,
+            2f * scale,
+            fillPaint
+        )
+
+        val textX = rect.left + pad + stripeW
+        var curY = rect.top + pad + 10f * scale
+
+        textPaint.typeface = Typeface.DEFAULT
+        textPaint.textSize = 11.5f * scale
+        textPaint.color = Color.argb(215, 225, 232, 238)
+        canvas.drawText(title, textX, curY, textPaint)
+
+        curY += 21f * scale
+        textPaint.typeface = Typeface.DEFAULT_BOLD
+        textPaint.textSize = 20f * scale
+        textPaint.color = if (hasSpeed) Color.rgb(255, 213, 79) else Color.argb(160, 200, 200, 200)
+        canvas.drawText(speedText, textX, curY, textPaint)
+
+        if (hitterLabel.isNotEmpty()) {
+            curY += 14f * scale
+            textPaint.typeface = Typeface.DEFAULT
+            textPaint.textSize = 11f * scale
+            textPaint.color = accentColor
+            canvas.drawText(hitterLabel, textX, curY, textPaint)
+        }
+
+        // 重置默认字体以免影响下一帧常规 HUD
+        textPaint.typeface = Typeface.DEFAULT
     }
 
     private fun ensureSrcBitmap(w: Int, h: Int): Bitmap {

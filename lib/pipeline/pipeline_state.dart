@@ -123,6 +123,7 @@ class PipelineRunResult {
     this.landingZonesPath,
     this.hitPointsPath,
     this.playerHitPositionsPath,
+    this.shuttleSpeedPath,
     this.shotAnalyticsPath,
   });
 
@@ -145,5 +146,6 @@ class PipelineRunResult {
   final String? landingZonesPath;
   final String? hitPointsPath;
   final String? playerHitPositionsPath;
+  final String? shuttleSpeedPath;
   final String? shotAnalyticsPath;
 }

@@ -31,6 +31,7 @@ class CourtOverlayPainter extends CustomPainter {
     this.showPlayerTrajectories = true,
     this.showShuttlecockTrajectory = true,
     this.showMiniCourtOverlay = false,
+    this.activeCornerIndex,
   });
 
   final double sourceWidth;
@@ -51,6 +52,7 @@ class CourtOverlayPainter extends CustomPainter {
   final bool showPlayerTrajectories;
   final bool showShuttlecockTrajectory;
   final bool showMiniCourtOverlay;
+  final int? activeCornerIndex;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -172,35 +174,75 @@ class CourtOverlayPainter extends CustomPainter {
       );
     }
 
-    // 6. 球场 4 角点编号手柄
+    // 6. 球场 4 角点编号手柄（选中微调点时改为精准亮黄色十字准星，方便对准白线）
     if (showCornerHandles) {
       for (var i = 0; i < corners.length; i++) {
         final c = toCanvas(corners[i]);
-        canvas.drawCircle(
-          c,
-          9,
-          Paint()..color = Colors.redAccent.withValues(alpha: 0.9),
-        );
-        canvas.drawCircle(
-          c,
-          9,
-          Paint()
-            ..color = Colors.white
-            ..strokeWidth = 2
-            ..style = PaintingStyle.stroke,
-        );
-        final tp = TextPainter(
-          text: TextSpan(
-            text: '${i + 1}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
+        final isActive = activeCornerIndex == i;
+        if (isActive) {
+          final crosshairPaint = Paint()
+            ..color = const Color(0xFFFFD54F)
+            ..strokeWidth = 1.6;
+          canvas.drawLine(
+            Offset(c.dx - 16, c.dy),
+            Offset(c.dx - 4, c.dy),
+            crosshairPaint,
+          );
+          canvas.drawLine(
+            Offset(c.dx + 4, c.dy),
+            Offset(c.dx + 16, c.dy),
+            crosshairPaint,
+          );
+          canvas.drawLine(
+            Offset(c.dx, c.dy - 16),
+            Offset(c.dx, c.dy - 4),
+            crosshairPaint,
+          );
+          canvas.drawLine(
+            Offset(c.dx, c.dy + 4),
+            Offset(c.dx, c.dy + 16),
+            crosshairPaint,
+          );
+          canvas.drawCircle(
+            c,
+            11,
+            Paint()
+              ..color = const Color(0xFFFFD54F)
+              ..strokeWidth = 2.2
+              ..style = PaintingStyle.stroke,
+          );
+          canvas.drawCircle(
+            c,
+            2.2,
+            Paint()..color = Colors.redAccent,
+          );
+        } else {
+          canvas.drawCircle(
+            c,
+            9,
+            Paint()..color = Colors.redAccent.withValues(alpha: 0.9),
+          );
+          canvas.drawCircle(
+            c,
+            9,
+            Paint()
+              ..color = Colors.white
+              ..strokeWidth = 2
+              ..style = PaintingStyle.stroke,
+          );
+          final tp = TextPainter(
+            text: TextSpan(
+              text: '${i + 1}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
+        }
       }
     }
 

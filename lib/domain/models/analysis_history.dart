@@ -20,6 +20,7 @@ class AnalysisHistoryItem {
     this.landingZonesPath,
     this.hitPointsPath,
     this.playerHitPositionsPath,
+    this.shuttleSpeedPath,
     this.shotAnalyticsPath,
     this.thumbnailPath,
     this.upperTotalDistance = 0.0,
@@ -47,6 +48,7 @@ class AnalysisHistoryItem {
   final String? landingZonesPath;
   final String? hitPointsPath;
   final String? playerHitPositionsPath;
+  final String? shuttleSpeedPath;
   final String? shotAnalyticsPath;
   final String? thumbnailPath;
   final double upperTotalDistance;
@@ -74,6 +76,7 @@ class AnalysisHistoryItem {
         'landing_zones_path': landingZonesPath,
         'hit_points_path': hitPointsPath,
         'player_hit_positions_path': playerHitPositionsPath,
+        'shuttle_speed_path': shuttleSpeedPath,
         'shot_analytics_path': shotAnalyticsPath,
         'thumbnail_path': thumbnailPath,
         'upper_total_distance': upperTotalDistance,
@@ -103,6 +106,7 @@ class AnalysisHistoryItem {
       landingZonesPath: map['landing_zones_path'] as String?,
       hitPointsPath: map['hit_points_path'] as String?,
       playerHitPositionsPath: map['player_hit_positions_path'] as String?,
+      shuttleSpeedPath: map['shuttle_speed_path'] as String?,
       shotAnalyticsPath: map['shot_analytics_path'] as String?,
       thumbnailPath: map['thumbnail_path'] as String?,
       upperTotalDistance: (map['upper_total_distance'] as num?)?.toDouble() ?? 0.0,

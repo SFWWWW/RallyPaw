@@ -30,6 +30,17 @@ enum ShotType {
   final String id;
 
   bool get isServe => this == ShotType.serveShort || this == ShotType.serveDeep;
+
+  String get i18nKey => switch (this) {
+        ShotType.serveShort => 'shot_serve_short',
+        ShotType.serveDeep => 'shot_serve_deep',
+        ShotType.clear => 'shot_clear',
+        ShotType.drop => 'shot_drop',
+        ShotType.smash => 'shot_smash',
+        ShotType.drive => 'shot_drive',
+        ShotType.lift => 'shot_lift',
+        ShotType.netShot => 'shot_net',
+      };
 }
 
 /// 单次击球事件记录（包含击球点球场投影、击球瞬间双方站位与运动学特征）。
@@ -165,6 +176,9 @@ class ShuttleTrajectorySegment {
     this.avgCourtSpeedMps = 0.0,
     this.arcRatio = 0.0,
     this.shotConfidence = 0.0,
+    this.estimatedLaunchSpeedKmh,
+    this.avgFlightSpeedKmh,
+    this.speedConfidence = 0.0,
   });
 
   final int? rallyId;
@@ -191,6 +205,15 @@ class ShuttleTrajectorySegment {
   final double arcRatio;
   final double shotConfidence;
 
+  /// v1.04 推算离拍出球初速（km/h，羽毛球行业默认测速口径）。
+  final double? estimatedLaunchSpeedKmh;
+
+  /// v1.04 3D 飞行全程平均球速（km/h，辅助参照）。
+  final double? avgFlightSpeedKmh;
+
+  /// v1.04 测速置信度 [0, 1]。
+  final double speedConfidence;
+
   Map<String, dynamic> toJson() => {
         if (rallyId != null) 'rally_id': rallyId,
         'start_frame': startFrame,
@@ -204,10 +227,50 @@ class ShuttleTrajectorySegment {
         'avg_court_speed_mps': double.parse(avgCourtSpeedMps.toStringAsFixed(2)),
         'arc_ratio': double.parse(arcRatio.toStringAsFixed(3)),
         'shot_confidence': double.parse(shotConfidence.toStringAsFixed(3)),
+        if (estimatedLaunchSpeedKmh != null)
+          'estimated_launch_speed_kmh':
+              double.parse(estimatedLaunchSpeedKmh!.toStringAsFixed(1)),
+        if (avgFlightSpeedKmh != null)
+          'avg_flight_speed_kmh':
+              double.parse(avgFlightSpeedKmh!.toStringAsFixed(1)),
+        'speed_confidence': double.parse(speedConfidence.toStringAsFixed(3)),
         'court_points':
             courtPoints.map((p) => p.toList(fractionDigits: 2)).toList(),
         'landing_point': landingPoint?.toList(fractionDigits: 2),
         'is_terminal': isTerminal,
+      };
+}
+
+/// v1.04 最快击球榜条目。
+class FastestShotEntry {
+  const FastestShotEntry({
+    required this.frame,
+    required this.hitter,
+    required this.launchSpeedKmh,
+    this.rallyId,
+    this.shotType,
+    this.avgFlightSpeedKmh,
+    this.confidence = 0.0,
+  });
+
+  final int frame;
+  final int? rallyId;
+  final PlayerSide hitter;
+  final ShotType? shotType;
+  final double launchSpeedKmh;
+  final double? avgFlightSpeedKmh;
+  final double confidence;
+
+  Map<String, dynamic> toJson() => {
+        'frame': frame,
+        if (rallyId != null) 'rally_id': rallyId,
+        'hitter': hitter.id,
+        if (shotType != null) 'shot_type': shotType!.id,
+        'launch_speed_kmh': double.parse(launchSpeedKmh.toStringAsFixed(1)),
+        if (avgFlightSpeedKmh != null)
+          'avg_flight_speed_kmh':
+              double.parse(avgFlightSpeedKmh!.toStringAsFixed(1)),
+        'confidence': double.parse(confidence.toStringAsFixed(3)),
       };
 }
 
@@ -378,6 +441,13 @@ class PlayerTacticalMetrics {
     this.straightCount = 0,
     this.crossCourtCount = 0,
     this.attackLandingZones = LandingZoneStats.empty,
+    this.peakLaunchSpeedKmh = 0.0,
+    this.peakSpeedShotType,
+    this.peakSpeedRallyId,
+    this.peakSpeedFrame,
+    this.avgLaunchSpeedKmh = 0.0,
+    this.avgFlightSpeedKmh = 0.0,
+    this.avgSpeedByShotType = const {},
   });
 
   final PlayerSide side;
@@ -415,6 +485,19 @@ class PlayerTacticalMetrics {
 
   /// 该球员打向对方半场的九宫格落点占比。
   final LandingZoneStats attackLandingZones;
+
+  /// v1.04 个人最高出球初速（km/h）。
+  final double peakLaunchSpeedKmh;
+  final ShotType? peakSpeedShotType;
+  final int? peakSpeedRallyId;
+  final int? peakSpeedFrame;
+
+  /// v1.04 平均出球初速（km/h）与辅助飞行均速（km/h）。
+  final double avgLaunchSpeedKmh;
+  final double avgFlightSpeedKmh;
+
+  /// v1.04 各球种平均出球初速（km/h）。
+  final Map<ShotType, double> avgSpeedByShotType;
 
   int get totalClassifiedShots =>
       shotTypeCounts.values.fold(0, (a, b) => a + b);
@@ -454,6 +537,20 @@ class PlayerTacticalMetrics {
         'straight_count': straightCount,
         'cross_court_count': crossCourtCount,
         'attack_landing_zones': attackLandingZones.toJson(),
+        'peak_launch_speed_kmh':
+            double.parse(peakLaunchSpeedKmh.toStringAsFixed(1)),
+        if (peakSpeedShotType != null)
+          'peak_speed_shot_type': peakSpeedShotType!.id,
+        if (peakSpeedRallyId != null) 'peak_speed_rally_id': peakSpeedRallyId,
+        if (peakSpeedFrame != null) 'peak_speed_frame': peakSpeedFrame,
+        'avg_launch_speed_kmh':
+            double.parse(avgLaunchSpeedKmh.toStringAsFixed(1)),
+        'avg_flight_speed_kmh':
+            double.parse(avgFlightSpeedKmh.toStringAsFixed(1)),
+        'avg_speed_by_shot_type': {
+          for (final e in avgSpeedByShotType.entries)
+            e.key.id: double.parse(e.value.toStringAsFixed(1)),
+        },
       };
 }
 
@@ -546,6 +643,19 @@ class ShotAnalyticsSummary {
     final serveZones = <int, int>{};
     var straight = 0;
     var cross = 0;
+
+    // v1.04 球速汇总变量
+    var peakLaunch = 0.0;
+    ShotType? peakShotType;
+    int? peakRally;
+    int? peakFrame;
+    var sumLaunch = 0.0;
+    var launchCnt = 0;
+    var sumFlight = 0.0;
+    var flightCnt = 0;
+    final speedSumsByType = <ShotType, double>{};
+    final speedCntsByType = <ShotType, int>{};
+
     for (final t in myTrajs) {
       if (t.shotType != null) {
         shotCounts[t.shotType!] = (shotCounts[t.shotType!] ?? 0) + 1;
@@ -558,7 +668,37 @@ class ShotAnalyticsSummary {
       } else {
         straight++;
       }
+
+      final ls = t.estimatedLaunchSpeedKmh;
+      if (ls != null && ls > 0 && t.speedConfidence >= 0.35) {
+        sumLaunch += ls;
+        launchCnt++;
+        if (ls > peakLaunch) {
+          peakLaunch = ls;
+          peakShotType = t.shotType;
+          peakRally = t.rallyId;
+          peakFrame = t.startFrame;
+        }
+        if (t.shotType != null) {
+          speedSumsByType[t.shotType!] =
+              (speedSumsByType[t.shotType!] ?? 0.0) + ls;
+          speedCntsByType[t.shotType!] =
+              (speedCntsByType[t.shotType!] ?? 0) + 1;
+        }
+      }
+      final fs = t.avgFlightSpeedKmh;
+      if (fs != null && fs > 0) {
+        sumFlight += fs;
+        flightCnt++;
+      }
     }
+
+    final avgLaunch = launchCnt > 0 ? sumLaunch / launchCnt : 0.0;
+    final avgFlight = flightCnt > 0 ? sumFlight / flightCnt : 0.0;
+    final avgByType = <ShotType, double>{
+      for (final e in speedSumsByType.entries)
+        e.key: e.value / (speedCntsByType[e.key] ?? 1),
+    };
 
     if (mySamples.isEmpty) {
       return PlayerTacticalMetrics(
@@ -569,6 +709,13 @@ class ShotAnalyticsSummary {
         straightCount: straight,
         crossCourtCount: cross,
         attackLandingZones: LandingZoneStats.fromLandings(myAttackLandings),
+        peakLaunchSpeedKmh: peakLaunch,
+        peakSpeedShotType: peakShotType,
+        peakSpeedRallyId: peakRally,
+        peakSpeedFrame: peakFrame,
+        avgLaunchSpeedKmh: avgLaunch,
+        avgFlightSpeedKmh: avgFlight,
+        avgSpeedByShotType: Map<ShotType, double>.unmodifiable(avgByType),
       );
     }
 
@@ -636,7 +783,37 @@ class ShotAnalyticsSummary {
       straightCount: straight,
       crossCourtCount: cross,
       attackLandingZones: LandingZoneStats.fromLandings(myAttackLandings),
+      peakLaunchSpeedKmh: peakLaunch,
+      peakSpeedShotType: peakShotType,
+      peakSpeedRallyId: peakRally,
+      peakSpeedFrame: peakFrame,
+      avgLaunchSpeedKmh: avgLaunch,
+      avgFlightSpeedKmh: avgFlight,
+      avgSpeedByShotType: Map<ShotType, double>.unmodifiable(avgByType),
     );
+  }
+
+  /// v1.04 返回按出球初速降序排列的 Top 5 最快击球榜（过滤低置信度与网前轻球异常毛刺）。
+  List<FastestShotEntry> get fastestShots {
+    final entries = <FastestShotEntry>[];
+    for (final t in trajectories) {
+      final ls = t.estimatedLaunchSpeedKmh;
+      if (ls == null || ls <= 0 || t.speedConfidence < 0.35) continue;
+      if (t.shotType == ShotType.netShot && ls > 160.0) continue;
+      if (t.hitter == null) continue;
+      entries.add(FastestShotEntry(
+        frame: t.startFrame,
+        rallyId: t.rallyId,
+        hitter: t.hitter!,
+        shotType: t.shotType,
+        launchSpeedKmh: ls,
+        avgFlightSpeedKmh: t.avgFlightSpeedKmh,
+        confidence: t.speedConfidence,
+      ));
+    }
+    entries.sort((a, b) => b.launchSpeedKmh.compareTo(a.launchSpeedKmh));
+    if (entries.length > 5) return List.unmodifiable(entries.sublist(0, 5));
+    return List.unmodifiable(entries);
   }
 
   int get totalHits => hitEvents.length;
@@ -698,6 +875,28 @@ class ShotAnalyticsSummary {
     );
   }
 
+  /// v1.04 唯一真源：查询给定帧（及可选回合号）下当前应展示的最新有效击球初速拍段。
+  /// - 保证标注视频、轨迹图层检查器与统计卡片 100% 同源一致；
+  /// - 进入新回合但尚未出现该回合第一拍击球前返回 `null`（显示 `-- km/h`）。
+  ShuttleTrajectorySegment? activeSpeedSegmentAtFrame(
+    int frameIndex, {
+    int? rallyId,
+  }) {
+    ShuttleTrajectorySegment? best;
+    for (final seg in trajectories) {
+      final ls = seg.estimatedLaunchSpeedKmh;
+      if (ls == null || ls <= 0) continue;
+      if (seg.startFrame > frameIndex) continue;
+      if (rallyId != null && seg.rallyId != null && seg.rallyId != rallyId) {
+        continue;
+      }
+      if (best == null || seg.startFrame >= best.startFrame) {
+        best = seg;
+      }
+    }
+    return best;
+  }
+
   Map<String, dynamic> toJson() => {
         'summary': {
           'total_hits': totalHits,
@@ -718,6 +917,7 @@ class ShotAnalyticsSummary {
           'upper': upperMetrics.toJson(),
           'lower': lowerMetrics.toJson(),
         },
+        'fastest_shots': fastestShots.map((e) => e.toJson()).toList(),
         'hit_events': hitEvents.map((e) => e.toJson()).toList(),
         'landing_points': landingPoints.map((e) => e.toJson()).toList(),
         'trajectories': trajectories.map((e) => e.toJson()).toList(),

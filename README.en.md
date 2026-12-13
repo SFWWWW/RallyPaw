@@ -42,6 +42,10 @@
   - **Avg Movement Distance per Shot**: Compares integrated path distance per shot, reaction net displacement, and peak single-shot run between both players;
   - **Movement-to-Shot Efficiency (0–100)**: Transparent 3-pillar breakdown — Displacement Leverage (opponent forced run / self run), Step Directness Ratio, and Arrival Balance & Corner Pressure;
   - **8-Class Shot Classification & Serve Zones (1–5)**: Classifies Short Serve (Zones 1–3), Deep Serve (Zones 4–5), Clear, Drop, Smash, Drive, Lift, and Net Shot plus straight vs cross-court ratio.
+- **⚡ v1.0.4 Shuttlecock Speed Measurement, Two-Phase Video Speed Box & UX Upgrades**:
+  - **Initial Launch Speed Inversion & Missed-Shot Recovery**: Fuses a quadratic aerodynamic drag model (`L_drag ≈ 4.6m`) with early-window local perspective velocity to estimate broadcast-grade initial launch speed (`km/h`), plus middle opposite-return recovery and short net-shot recall improvements;
+  - **Two-Phase Hardware Video Speed Box**: Renders the annotated H.264 video in a fast post-analytics hardware pass using the exact same source of truth as the Canvas Inspector and charts, showing hitter side, shot type, and launch speed in the corner HUD;
+  - **Speed Dashboard & Interactive Controls**: Compact collapsible accordion tabs on the Stats view, segmented speed tabs with full shot-by-shot breakdown, Top 5 fastest leaderboard, 300 DPI `shuttle_speed_profile.png` export, Canvas Inspector **play/pause/0.25x–1.0x speed & quick shot-jump**, and **double-tap corner arrow-key fine-tuning**.
 - **Extensible Architecture & Localization**:
   - Unified `FrameStreamSource` abstraction with `RealtimeCameraStreamSource` ready for future live camera analysis;
   - Runtime hot-switchable **Chinese / English / Japanese** UI & charts, Material 3 Dark/Light/System themes.
@@ -53,7 +57,8 @@
 - **v1.0.0**: End-to-end on-device badminton analysis (YOLO11-Pose / YOLO11-Ball, auto court detection, MediaCodec decode/encode, heatmaps/scatter plots, trilingual UI).
 - **v1.0.1**: **⚡ Turbo Mode** with video frame stride, pose frame-skipping, parallel Pose+Ball inference, dynamic local ball ROI, and optional skip-MP4 mode.
 - **v1.0.2**: **Shuttlecock Landing & Trajectory Chart**, **Shot Hit-Point Distribution Chart**, and **Player Position at Hit Moment Chart**, plus 300 DPI PNG exports, `shot_analytics.json`, and Android Release R8 ProGuard keep rules.
-- **v1.0.3 (Current)**: **9-Grid Landing Zone Analysis**, **Avg Movement Distance per Shot**, **Movement-to-Shot Efficiency Comparison**, and **8-Class Shot Classification (with Serve Zones 1–5)**.
+- **v1.0.3**: **9-Grid Landing Zone Analysis**, **Avg Movement Distance per Shot**, **Movement-to-Shot Efficiency Comparison**, and **8-Class Shot Classification (with Serve Zones 1–5)**.
+- **v1.0.4 (Current)**: **Shuttlecock Initial Launch Speed Measurement**, **Two-Phase Exact Video Shot Speed Box**, **Canvas Inspector Playback & Shot Quick-Jump**, **Collapsible Accordion Stats Tabs**, and **Double-Tap Court Corner Arrow-Key Nudge**.
 - **v1.1.0 (Planned)**: Personal target-zone drills, 17-keypoint stroke biomechanics check, and longitudinal player progress tracking.
 
 ---

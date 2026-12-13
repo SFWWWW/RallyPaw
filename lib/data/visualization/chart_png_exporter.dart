@@ -457,6 +457,140 @@ class ChartPngExporter {
     return file;
   }
 
+  /// v1.04 导出高清「逐拍出球初速走势图」PNG。
+  static Future<File> exportShuttleSpeedPng({
+    required String outputPath,
+    required ShotAnalyticsSummary analytics,
+    int width = 1600,
+    int height = 1000,
+  }) async {
+    final canvas = _createCourtCanvas(width, height);
+    final shots = analytics.trajectories
+        .where((t) =>
+            t.estimatedLaunchSpeedKmh != null &&
+            t.estimatedLaunchSpeedKmh! > 0)
+        .toList(growable: false);
+
+    final padL = (width * 0.09).round();
+    final padR = (width * 0.05).round();
+    final padT = (height * 0.14).round();
+    final padB = (height * 0.10).round();
+    final plotW = width - padL - padR;
+    final plotH = height - padT - padB;
+
+    final headerText =
+        'RALLYPAW SHOT LAUNCH SPEED (KM/H)   UPPER PEAK: ${analytics.upperMetrics.peakLaunchSpeedKmh.round()}   LOWER PEAK: ${analytics.lowerMetrics.peakLaunchSpeedKmh.round()}';
+    img.drawString(
+      canvas,
+      headerText,
+      font: img.arial24,
+      x: padL,
+      y: (padT * 0.35).round(),
+      color: img.ColorRgb8(235, 240, 245),
+    );
+
+    var peakVal = 150.0;
+    var peakIdx = -1;
+    for (var i = 0; i < shots.length; i++) {
+      final v = shots[i].estimatedLaunchSpeedKmh ?? 0.0;
+      if (v > peakVal) {
+        peakVal = v;
+        peakIdx = i;
+      }
+    }
+    final maxScale = ((peakVal / 50.0).ceil() * 50.0).clamp(200.0, 400.0);
+
+    // 坐标网格线（0 / 100 / 200 / 300 km/h）
+    final gridColor = img.ColorRgb8(62, 68, 76);
+    for (var tick = 0; tick <= maxScale.round(); tick += 100) {
+      final y = padT + (plotH * (1.0 - tick / maxScale)).round();
+      img.drawLine(
+        canvas,
+        x1: padL,
+        y1: y,
+        x2: padL + plotW,
+        y2: y,
+        color: gridColor,
+        thickness: 2,
+      );
+      img.drawString(
+        canvas,
+        '$tick',
+        font: img.arial24,
+        x: math.max(12, padL - 68),
+        y: y - 12,
+        color: img.ColorRgb8(170, 178, 188),
+      );
+    }
+
+    if (shots.isNotEmpty) {
+      final ptsX = <int>[];
+      final ptsY = <int>[];
+      for (var i = 0; i < shots.length; i++) {
+        final fracX = shots.length == 1 ? 0.5 : i / (shots.length - 1);
+        final cx = padL + (fracX * plotW).round();
+        final v =
+            (shots[i].estimatedLaunchSpeedKmh ?? 0.0).clamp(0.0, maxScale);
+        final cy = padT + (plotH * (1.0 - v / maxScale)).round();
+        ptsX.add(cx);
+        ptsY.add(cy);
+      }
+
+      // 折线连接
+      for (var i = 0; i < ptsX.length - 1; i++) {
+        img.drawLine(
+          canvas,
+          x1: ptsX[i],
+          y1: ptsY[i],
+          x2: ptsX[i + 1],
+          y2: ptsY[i + 1],
+          color: img.ColorRgb8(140, 150, 165),
+          thickness: 3,
+        );
+      }
+
+      final upperColor = img.ColorRgb8(255, 99, 99);
+      final lowerColor = img.ColorRgb8(99, 198, 255);
+      final peakRing = img.ColorRgb8(255, 213, 79);
+
+      for (var i = 0; i < shots.length; i++) {
+        final col =
+            shots[i].hitter == PlayerSide.upper ? upperColor : lowerColor;
+        final isPeak = i == peakIdx;
+        if (isPeak) {
+          img.fillCircle(
+            canvas,
+            x: ptsX[i],
+            y: ptsY[i],
+            radius: 14,
+            color: peakRing,
+          );
+          final label = '${(shots[i].estimatedLaunchSpeedKmh ?? 0).round()} km/h';
+          img.drawString(
+            canvas,
+            label,
+            font: img.arial24,
+            x: (ptsX[i] - 42).clamp(padL, width - padR - 120),
+            y: math.max(padT, ptsY[i] - 42),
+            color: peakRing,
+          );
+        }
+        img.fillCircle(
+          canvas,
+          x: ptsX[i],
+          y: ptsY[i],
+          radius: isPeak ? 10 : 8,
+          color: col,
+        );
+      }
+    }
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(img.encodePng(canvas), flush: true);
+    return file;
+  }
+
   static img.Image _createCourtCanvas(int width, int height) {
     final canvas = img.Image(width: width, height: height);
     img.fill(canvas, color: img.ColorRgb8(26, 26, 26));

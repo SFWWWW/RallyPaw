@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../core/i18n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/media/android_media_processor.dart';
 import '../../domain/models/detection_record.dart';
@@ -32,6 +34,7 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
   bool _showShuttleTraj = true;
   bool _showCourtLines = true;
   bool _showStatsPanel = true;
+  bool _showShotSpeedBox = true;
 
   int? _selectedRallyId;
   int _playbackIdx = 0;
@@ -40,11 +43,93 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
   String? _loadedVideoPath;
   bool _videoInitFailed = false;
   bool _showCanvasInspector = false;
+  bool _expandPlayerSummary = false;
+  bool _expandRallyList = false;
+
+  Timer? _canvasPlayTimer;
+  bool _canvasPlaying = false;
+  double _canvasPlaybackRate = 1.0;
 
   @override
   void dispose() {
+    _canvasPlayTimer?.cancel();
     _videoController?.dispose();
     super.dispose();
+  }
+
+  int _estimateStepIntervalMs(List<DetectionRecord> records) {
+    if (records.length < 2) return 33;
+    var sumDt = 0.0;
+    var cnt = 0;
+    final sampleMax = records.length < 40 ? records.length : 40;
+    for (var i = 1; i < sampleMax; i++) {
+      final t1 = records[i].timeSec;
+      final t0 = records[i - 1].timeSec;
+      if (t1 != null && t0 != null) {
+        final dt = t1 - t0;
+        if (dt > 0.005 && dt < 0.5) {
+          sumDt += dt;
+          cnt++;
+        }
+      }
+    }
+    final baseMs = cnt > 0 ? ((sumDt / cnt) * 1000.0).round().clamp(16, 140) : 33;
+    return (baseMs / _canvasPlaybackRate).round().clamp(16, 500);
+  }
+
+  void _stopCanvasPlayback() {
+    _canvasPlayTimer?.cancel();
+    _canvasPlayTimer = null;
+    if (_canvasPlaying && mounted) {
+      setState(() => _canvasPlaying = false);
+    } else {
+      _canvasPlaying = false;
+    }
+  }
+
+  void _startCanvasPlayback(List<DetectionRecord> records) {
+    if (records.length <= 1) return;
+    _canvasPlayTimer?.cancel();
+    if (_playbackIdx >= records.length - 1) {
+      _playbackIdx = 0;
+    }
+    final intervalMs = _estimateStepIntervalMs(records);
+    setState(() => _canvasPlaying = true);
+    _canvasPlayTimer = Timer.periodic(
+      Duration(milliseconds: intervalMs),
+      (_) {
+        if (!mounted) {
+          _canvasPlayTimer?.cancel();
+          return;
+        }
+        setState(() {
+          _playbackIdx = (_playbackIdx + 1) % records.length;
+        });
+      },
+    );
+  }
+
+  void _toggleCanvasPlayback(List<DetectionRecord> records) {
+    if (_canvasPlaying) {
+      _stopCanvasPlayback();
+    } else {
+      _startCanvasPlayback(records);
+    }
+  }
+
+  void _cycleCanvasRate(List<DetectionRecord> records) {
+    setState(() {
+      if (_canvasPlaybackRate >= 0.9) {
+        _canvasPlaybackRate = 0.5;
+      } else if (_canvasPlaybackRate >= 0.4) {
+        _canvasPlaybackRate = 0.25;
+      } else {
+        _canvasPlaybackRate = 1.0;
+      }
+    });
+    if (_canvasPlaying) {
+      _startCanvasPlayback(records);
+    }
   }
 
   void _ensureVideoLoaded(String? path) {
@@ -335,7 +420,10 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
               ),
               const SizedBox(width: 8),
               OutlinedButton.icon(
-                onPressed: () => setState(() => _showCanvasInspector = true),
+                onPressed: () {
+                  _videoController?.pause();
+                  setState(() => _showCanvasInspector = true);
+                },
                 icon: const Icon(Icons.layers_outlined),
                 label: const Text('轨迹图层'),
               ),
@@ -346,7 +434,10 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                onPressed: () => setState(() => _showCanvasInspector = false),
+                onPressed: () {
+                  _stopCanvasPlayback();
+                  setState(() => _showCanvasInspector = false);
+                },
                 icon: const Icon(Icons.movie_outlined),
                 label: const Text('返回标注视频播放'),
               ),
@@ -357,12 +448,31 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
     );
   }
 
+  int _findRecordIdxForFrame(
+    List<DetectionRecord> records,
+    int targetFrame,
+  ) {
+    if (records.isEmpty) return 0;
+    var bestIdx = 0;
+    var bestDiff = 1 << 30;
+    for (var i = 0; i < records.length; i++) {
+      final f = records[i].frame;
+      if (f >= targetFrame) return i;
+      final diff = (targetFrame - f).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
   Widget _buildCanvasInspector(
     BuildContext context,
     dynamic result,
     int clampedIdx,
     int maxIdx,
-    dynamic s,
+    AppStrings s,
   ) {
     final records = result.records as List<DetectionRecord>;
     final startWindow = (clampedIdx - 30).clamp(0, maxIdx);
@@ -392,6 +502,26 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
         .toList(growable: false);
 
     final court = result.courtAnnotation;
+    final shots = result.shotAnalytics as ShotAnalyticsSummary;
+    final currentRecord = records.isNotEmpty ? records[clampedIdx] : null;
+    final activeShotSeg = currentRecord != null
+        ? shots.activeSpeedSegmentAtFrame(
+            currentRecord.frame,
+            rallyId: currentRecord.rallyId,
+          )
+        : null;
+    final activeShotLabel = activeShotSeg?.shotType != null
+        ? s.shortLabel(activeShotSeg!.shotType!.i18nKey)
+        : null;
+    final allTrajs = shots.trajectories;
+    var activeShotIdx = -1;
+    if (activeShotSeg != null) {
+      activeShotIdx = allTrajs.indexWhere(
+        (t) =>
+            t.startFrame == activeShotSeg.startFrame &&
+            t.rallyId == activeShotSeg.rallyId,
+      );
+    }
 
     return Column(
       children: [
@@ -437,6 +567,19 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
                         strings: s,
                       ),
                     ),
+                  if (_showShotSpeedBox)
+                    Positioned(
+                      left: 10,
+                      bottom: 10,
+                      child: _InspectorShotSpeedBadge(
+                        title: s.t('hud_shot_speed'),
+                        speedKmh: activeShotSeg?.estimatedLaunchSpeedKmh,
+                        hitter: activeShotSeg?.hitter,
+                        shotTypeLabel: activeShotLabel,
+                        upperLabel: s.t('upper_player'),
+                        lowerLabel: s.t('lower_player'),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -448,12 +591,203 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
             value: clampedIdx.toDouble(),
             min: 0,
             max: maxIdx.toDouble(),
-            onChanged: (v) => setState(() => _playbackIdx = v.round()),
+            onChanged: (v) {
+              _stopCanvasPlayback();
+              setState(() => _playbackIdx = v.round());
+            },
           ),
-          Text(
-            'Frame ${records[clampedIdx].frame} (${(records[clampedIdx].timeSec ?? 0).toStringAsFixed(2)}s)',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall,
+          Row(
+            children: [
+              IconButton.filledTonal(
+                onPressed: () => _toggleCanvasPlayback(records),
+                icon: Icon(
+                  _canvasPlaying ? Icons.pause : Icons.play_arrow,
+                ),
+                visualDensity: VisualDensity.compact,
+                tooltip: _canvasPlaying ? 'Pause' : 'Play',
+              ),
+              IconButton(
+                onPressed: clampedIdx > 0
+                    ? () {
+                        _stopCanvasPlayback();
+                        setState(() => _playbackIdx = clampedIdx - 1);
+                      }
+                    : null,
+                icon: const Icon(Icons.chevron_left),
+                visualDensity: VisualDensity.compact,
+                tooltip: '-1 Frame',
+              ),
+              Expanded(
+                child: Text(
+                  'Frame ${records[clampedIdx].frame} (${(records[clampedIdx].timeSec ?? 0).toStringAsFixed(2)}s)'
+                  '${activeShotIdx >= 0 ? ' · ${s.t('inspector_shot_prefix')}${activeShotIdx + 1}${s.t('inspector_shot_suffix')}' : ''}',
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              IconButton(
+                onPressed: clampedIdx < maxIdx
+                    ? () {
+                        _stopCanvasPlayback();
+                        setState(() => _playbackIdx = clampedIdx + 1);
+                      }
+                    : null,
+                icon: const Icon(Icons.chevron_right),
+                visualDensity: VisualDensity.compact,
+                tooltip: '+1 Frame',
+              ),
+              ActionChip(
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                label: Text(
+                  _canvasPlaybackRate == 1.0
+                      ? '1.0x'
+                      : (_canvasPlaybackRate == 0.5 ? '0.5x' : '0.25x'),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                onPressed: () => _cycleCanvasRate(records),
+              ),
+            ],
+          ),
+        ],
+        if (allTrajs.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.ads_click,
+                      size: 15,
+                      color: AppColors.courtGreen,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${s.t('inspector_shot_jump')} (${allTrajs.length})',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: allTrajs.isNotEmpty
+                          ? () {
+                              final curFrame = currentRecord?.frame ?? 0;
+                              var prevIdx = -1;
+                              for (var i = allTrajs.length - 1; i >= 0; i--) {
+                                if (allTrajs[i].startFrame < curFrame) {
+                                  prevIdx = i;
+                                  break;
+                                }
+                              }
+                              if (prevIdx >= 0) {
+                                _stopCanvasPlayback();
+                                setState(() {
+                                  _playbackIdx = _findRecordIdxForFrame(
+                                    records,
+                                    allTrajs[prevIdx].startFrame,
+                                  );
+                                });
+                              }
+                            }
+                          : null,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      icon: const Icon(Icons.skip_previous, size: 15),
+                      label: Text(
+                        s.t('inspector_prev_shot'),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: allTrajs.isNotEmpty
+                          ? () {
+                              final curFrame = currentRecord?.frame ?? -1;
+                              var nextIdx = -1;
+                              for (var i = 0; i < allTrajs.length; i++) {
+                                if (allTrajs[i].startFrame > curFrame) {
+                                  nextIdx = i;
+                                  break;
+                                }
+                              }
+                              if (nextIdx >= 0) {
+                                _stopCanvasPlayback();
+                                setState(() {
+                                  _playbackIdx = _findRecordIdxForFrame(
+                                    records,
+                                    allTrajs[nextIdx].startFrame,
+                                  );
+                                });
+                              }
+                            }
+                          : null,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      icon: const Icon(Icons.skip_next, size: 15),
+                      label: Text(
+                        s.t('inspector_next_shot'),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < allTrajs.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 6),
+                        ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          selected: activeShotIdx == i,
+                          avatar: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: allTrajs[i].hitter == PlayerSide.upper
+                                  ? AppColors.upperPlayerRed
+                                  : AppColors.lowerPlayerBlue,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          label: Text(
+                            '${s.t('inspector_shot_prefix')}${i + 1}${s.t('inspector_shot_suffix')}'
+                            '${allTrajs[i].estimatedLaunchSpeedKmh != null ? ' ${allTrajs[i].estimatedLaunchSpeedKmh!.round()}' : ''}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          onSelected: (_) {
+                            _stopCanvasPlayback();
+                            setState(() {
+                              _playbackIdx = _findRecordIdxForFrame(
+                                records,
+                                allTrajs[i].startFrame,
+                              );
+                            });
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
         const SizedBox(height: 12),
@@ -485,6 +819,11 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
               label: Text(s.t('opt_player_stats')),
               selected: _showStatsPanel,
               onSelected: (v) => setState(() => _showStatsPanel = v),
+            ),
+            FilterChip(
+              label: Text(s.t('opt_shot_speed_box')),
+              selected: _showShotSpeedBox,
+              onSelected: (v) => setState(() => _showShotSpeedBox = v),
             ),
           ],
         ),
@@ -692,45 +1031,85 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        // v1.03 四大技战术对比看板（平均击球移动距离 / 移动击球效率 / 球种与发球1~5号区 / 九宫格落点占比）
+        // v1.03 + v1.04 技战术对比看板（默认展开球速对比，其余小 Tab 点击即展开）
         TacticalComparisonDashboard(analytics: shots, strings: s),
-        const SizedBox(height: 12),
-        _PlayerSummaryCard(
-          title: s.t('upper_player'),
-          color: AppColors.upperPlayerRed,
-          stats: stats.upper,
-          unitDist: s.t('unit_distance'),
-          unitSpeed: s.t('unit_speed'),
-          labels: (s.t('total_distance'), s.t('avg_speed'), s.t('max_speed')),
-        ),
-        const SizedBox(height: 12),
-        _PlayerSummaryCard(
-          title: s.t('lower_player'),
-          color: AppColors.lowerPlayerBlue,
-          stats: stats.lower,
-          unitDist: s.t('unit_distance'),
-          unitSpeed: s.t('unit_speed'),
-          labels: (s.t('total_distance'), s.t('avg_speed'), s.t('max_speed')),
+        const SizedBox(height: 8),
+        CollapsibleStatsSectionCard(
+          icon: Icons.directions_walk_rounded,
+          title: s.t('stats_section_player_movement'),
+          summaryText:
+              '${stats.upper.matchDistance.toStringAsFixed(1)}m / ${stats.lower.matchDistance.toStringAsFixed(1)}m',
+          expanded: _expandPlayerSummary,
+          onToggle: () =>
+              setState(() => _expandPlayerSummary = !_expandPlayerSummary),
+          child: Column(
+            children: [
+              _PlayerSummaryCard(
+                title: s.t('upper_player'),
+                color: AppColors.upperPlayerRed,
+                stats: stats.upper,
+                unitDist: s.t('unit_distance'),
+                unitSpeed: s.t('unit_speed'),
+                labels: (s.t('total_distance'), s.t('avg_speed'), s.t('max_speed')),
+              ),
+              const SizedBox(height: 8),
+              _PlayerSummaryCard(
+                title: s.t('lower_player'),
+                color: AppColors.lowerPlayerBlue,
+                stats: stats.lower,
+                unitDist: s.t('unit_distance'),
+                unitSpeed: s.t('unit_speed'),
+                labels: (s.t('total_distance'), s.t('avg_speed'), s.t('max_speed')),
+              ),
+            ],
+          ),
         ),
         if (rallies.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text(
-            '${s.t('rally')} (${rallies.length})',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
           const SizedBox(height: 8),
-          ...rallies.map(
-            (r) => Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                title: Text(
-                  '${s.t('rally')} #${r.rallyId} (Frames ${r.startFrame}-${r.endFrame})',
-                ),
-                subtitle: Text(
-                  '${s.t('upper_player')}: ${r.upperDistance}m / max ${r.upperMaxSpeed}m/s\n'
-                  '${s.t('lower_player')}: ${r.lowerDistance}m / max ${r.lowerMaxSpeed}m/s',
-                ),
-              ),
+          CollapsibleStatsSectionCard(
+            icon: Icons.view_list_rounded,
+            title: '${s.t('stats_section_rally_breakdown')} (${rallies.length})',
+            summaryText: '${rallies.length} ${s.t('rally')}',
+            expanded: _expandRallyList,
+            onToggle: () => setState(() => _expandRallyList = !_expandRallyList),
+            child: Column(
+              children: [
+                for (var i = 0; i < rallies.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 12,
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${s.t('rally')} #${rallies[i].rallyId} (Frames ${rallies[i].startFrame}-${rallies[i].endFrame})',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${s.t('upper_player')}: ${rallies[i].upperDistance}m (max ${rallies[i].upperMaxSpeed}m/s) · '
+                              '${s.t('lower_player')}: ${rallies[i].lowerDistance}m (max ${rallies[i].lowerMaxSpeed}m/s)',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -752,6 +1131,77 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
         ),
       ],
+    );
+  }
+}
+
+class _InspectorShotSpeedBadge extends StatelessWidget {
+  const _InspectorShotSpeedBadge({
+    required this.title,
+    required this.speedKmh,
+    required this.hitter,
+    required this.upperLabel,
+    required this.lowerLabel,
+    this.shotTypeLabel,
+  });
+
+  final String title;
+  final double? speedKmh;
+  final PlayerSide? hitter;
+  final String upperLabel;
+  final String lowerLabel;
+  final String? shotTypeLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = switch (hitter) {
+      PlayerSide.upper => const Color(0xFF00FFFF),
+      PlayerSide.lower => const Color(0xFFFF6EFF),
+      null => AppColors.courtGreen,
+    };
+    final baseHitter = switch (hitter) {
+      PlayerSide.upper => upperLabel,
+      PlayerSide.lower => lowerLabel,
+      null => '',
+    };
+    final hitterText = baseHitter.isEmpty
+        ? ''
+        : (shotTypeLabel != null && shotTypeLabel!.isNotEmpty
+            ? '$baseHitter · $shotTypeLabel'
+            : baseHitter);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.68),
+        borderRadius: BorderRadius.circular(8),
+        border: Border(left: BorderSide(color: accent, width: 3.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(color: Colors.white70, fontSize: 10),
+          ),
+          Text(
+            speedKmh != null ? '${speedKmh!.round()} km/h' : '-- km/h',
+            style: TextStyle(
+              color: speedKmh != null
+                  ? const Color(0xFFFFD54F)
+                  : Colors.white54,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          if (hitterText.isNotEmpty)
+            Text(
+              hitterText,
+              style: TextStyle(color: accent, fontSize: 10),
+            ),
+        ],
+      ),
     );
   }
 }

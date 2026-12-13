@@ -44,6 +44,7 @@ class AnalysisConfig {
     this.showCourtTrajectory = true,
     this.showShuttlecockTrajectory = true,
     this.showPlayerStats = true,
+    this.showShotSpeedBox = true,
     this.showPoseRoi = true,
     this.showCourtLines = true,
     this.generatePositionCharts = true,
@@ -69,6 +70,7 @@ class AnalysisConfig {
   final bool showCourtTrajectory;
   final bool showShuttlecockTrajectory;
   final bool showPlayerStats;
+  final bool showShotSpeedBox;
   final bool showPoseRoi;
   final bool showCourtLines;
   final bool generatePositionCharts;
@@ -129,6 +131,7 @@ class AnalysisConfig {
     bool? showCourtTrajectory,
     bool? showShuttlecockTrajectory,
     bool? showPlayerStats,
+    bool? showShotSpeedBox,
     bool? showPoseRoi,
     bool? showCourtLines,
     bool? generatePositionCharts,
@@ -156,6 +159,7 @@ class AnalysisConfig {
       showShuttlecockTrajectory:
           showShuttlecockTrajectory ?? this.showShuttlecockTrajectory,
       showPlayerStats: showPlayerStats ?? this.showPlayerStats,
+      showShotSpeedBox: showShotSpeedBox ?? this.showShotSpeedBox,
       showPoseRoi: showPoseRoi ?? this.showPoseRoi,
       showCourtLines: showCourtLines ?? this.showCourtLines,
       generatePositionCharts:

@@ -6,12 +6,13 @@ import '../../core/i18n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/shot_analytics.dart';
 
-/// v1.03 数据统计页的四大技战术对比看板：
-/// 1. 平均击球移动距离对比卡
-/// 2. 移动击球效率对比卡（0–100 总分 + 调动杠杆比 / 步法直达率 / 到位击球质量）
-/// 3. 球种分类（8类含发小球/发后场）与发球 1~5 号区分布对比卡
-/// 4. 双半场九宫格落点占比明细与出界方向统计卡
-class TacticalComparisonDashboard extends StatelessWidget {
+/// v1.03 + v1.04 数据统计页技战术对比看板（紧凑小 Tab 点击展开，避免首屏过长拥挤）：
+/// 1. 球速测量对比（默认展开，内置「走势与每拍 / 分球种均速 / Top 5 榜」分段小 Tab）
+/// 2. 平均击球移动距离对比（点击展开）
+/// 3. 移动击球效率对比（点击展开）
+/// 4. 球种分类与发球 1~5 号区分布对比（点击展开）
+/// 5. 双半场九宫格落点占比明细（点击展开）
+class TacticalComparisonDashboard extends StatefulWidget {
   const TacticalComparisonDashboard({
     super.key,
     required this.analytics,
@@ -22,41 +23,859 @@ class TacticalComparisonDashboard extends StatelessWidget {
   final AppStrings strings;
 
   @override
+  State<TacticalComparisonDashboard> createState() =>
+      _TacticalComparisonDashboardState();
+}
+
+class _TacticalComparisonDashboardState
+    extends State<TacticalComparisonDashboard> {
+  final Set<String> _expandedSections = {'speed'};
+
+  void _toggle(String key) {
+    setState(() {
+      if (_expandedSections.contains(key)) {
+        _expandedSections.remove(key);
+      } else {
+        _expandedSections.add(key);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final analytics = widget.analytics;
+    final strings = widget.strings;
+    final upper = analytics.upperMetrics;
+    final lower = analytics.lowerMetrics;
+
+    final speedSummary = (upper.peakLaunchSpeedKmh > 0 ||
+            lower.peakLaunchSpeedKmh > 0)
+        ? '${upper.peakLaunchSpeedKmh > 0 ? upper.peakLaunchSpeedKmh.round() : '--'} / '
+            '${lower.peakLaunchSpeedKmh > 0 ? lower.peakLaunchSpeedKmh.round() : '--'} km/h'
+        : strings.t('stats_tap_to_expand');
+
+    final unitPerShot = strings.t('unit_m_per_shot');
+    final distSummary = (upper.shotCount > 0 || lower.shotCount > 0)
+        ? '${upper.avgPathDistancePerShot.toStringAsFixed(1)} / '
+            '${lower.avgPathDistancePerShot.toStringAsFixed(1)} $unitPerShot'
+        : strings.t('stats_tap_to_expand');
+
+    final effSummary = (upper.shotCount > 0 || lower.shotCount > 0)
+        ? '${upper.efficiencyScore.toStringAsFixed(0)} vs ${lower.efficiencyScore.toStringAsFixed(0)}'
+        : strings.t('stats_tap_to_expand');
+
+    final shotSummary =
+        '${upper.totalClassifiedShots + lower.totalClassifiedShots} ${strings.t('kpi_total_hits')}';
+
+    final gridSummary = analytics.overallLandingZones.totalCount > 0
+        ? '${strings.t('legend_in_court')} ${(analytics.inCourtRatio * 100).round()}%'
+        : strings.t('stats_tap_to_expand');
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _MovementDistanceComparisonCard(
-          upper: analytics.upperMetrics,
-          lower: analytics.lowerMetrics,
-          strings: strings,
+        CollapsibleStatsSectionCard(
+          icon: Icons.bolt_rounded,
+          title: strings.t('v104_speed_title'),
+          summaryText: speedSummary,
+          expanded: _expandedSections.contains('speed'),
+          onToggle: () => _toggle('speed'),
+          child: _ShuttleSpeedComparisonBody(
+            analytics: analytics,
+            strings: strings,
+          ),
         ),
-        const SizedBox(height: 12),
-        _MovementEfficiencyComparisonCard(
-          upper: analytics.upperMetrics,
-          lower: analytics.lowerMetrics,
-          strings: strings,
+        const SizedBox(height: 8),
+        CollapsibleStatsSectionCard(
+          icon: Icons.directions_run_rounded,
+          title: strings.t('v103_avg_dist_title'),
+          summaryText: distSummary,
+          expanded: _expandedSections.contains('distance'),
+          onToggle: () => _toggle('distance'),
+          child: _MovementDistanceComparisonBody(
+            upper: upper,
+            lower: lower,
+            strings: strings,
+          ),
         ),
-        const SizedBox(height: 12),
-        _ShotTypeAndServeZoneCard(
-          upper: analytics.upperMetrics,
-          lower: analytics.lowerMetrics,
-          strings: strings,
+        const SizedBox(height: 8),
+        CollapsibleStatsSectionCard(
+          icon: Icons.speed_rounded,
+          title: strings.t('v103_efficiency_title'),
+          summaryText: effSummary,
+          expanded: _expandedSections.contains('efficiency'),
+          onToggle: () => _toggle('efficiency'),
+          child: _MovementEfficiencyComparisonBody(
+            upper: upper,
+            lower: lower,
+            strings: strings,
+          ),
         ),
-        const SizedBox(height: 12),
-        _NineGridDistributionCard(
-          upperHalf: analytics.upperHalfLandingZones,
-          lowerHalf: analytics.lowerHalfLandingZones,
-          overall: analytics.overallLandingZones,
-          strings: strings,
+        const SizedBox(height: 8),
+        CollapsibleStatsSectionCard(
+          icon: Icons.category_outlined,
+          title: strings.t('v103_shot_types_title'),
+          summaryText: shotSummary,
+          expanded: _expandedSections.contains('shot_types'),
+          onToggle: () => _toggle('shot_types'),
+          child: _ShotTypeAndServeZoneBody(
+            upper: upper,
+            lower: lower,
+            strings: strings,
+          ),
+        ),
+        const SizedBox(height: 8),
+        CollapsibleStatsSectionCard(
+          icon: Icons.grid_on_rounded,
+          title: strings.t('v103_nine_grid_title'),
+          summaryText: gridSummary,
+          expanded: _expandedSections.contains('nine_grid'),
+          onToggle: () => _toggle('nine_grid'),
+          child: _NineGridDistributionBody(
+            upperHalf: analytics.upperHalfLandingZones,
+            lowerHalf: analytics.lowerHalfLandingZones,
+            overall: analytics.overallLandingZones,
+            strings: strings,
+          ),
         ),
       ],
     );
   }
 }
 
-class _MovementDistanceComparisonCard extends StatelessWidget {
-  const _MovementDistanceComparisonCard({
+/// 统计页通用折叠小 Tab 卡片（复用于技战术对比模块、球员全场总结与分回合明细）。
+class CollapsibleStatsSectionCard extends StatelessWidget {
+  const CollapsibleStatsSectionCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.summaryText,
+    required this.expanded,
+    required this.onToggle,
+    required this.child,
+  });
+
+  final IconData icon;
+  final String title;
+  final String summaryText;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(icon, color: AppColors.courtGreen, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (!expanded && summaryText.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      flex: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.07),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          summaryText,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white70,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 20,
+                    color: Colors.white70,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+              child: child,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ShuttleSpeedComparisonBody extends StatefulWidget {
+  const _ShuttleSpeedComparisonBody({
+    required this.analytics,
+    required this.strings,
+  });
+
+  final ShotAnalyticsSummary analytics;
+  final AppStrings strings;
+
+  @override
+  State<_ShuttleSpeedComparisonBody> createState() =>
+      _ShuttleSpeedComparisonBodyState();
+}
+
+class _ShuttleSpeedComparisonBodyState
+    extends State<_ShuttleSpeedComparisonBody> {
+  int _subTabIndex = 0; // 0: 走势与每拍明细, 1: 分球种均速, 2: Top 5 最快榜
+  PlayerSide? _sideFilter;
+  bool _showAllShots = false;
+
+  String _shotLabel(ShotType t) => widget.strings.t(t.i18nKey);
+
+  @override
+  Widget build(BuildContext context) {
+    final analytics = widget.analytics;
+    final strings = widget.strings;
+    final upper = analytics.upperMetrics;
+    final lower = analytics.lowerMetrics;
+    final allTrajs = analytics.trajectories;
+    final speedShots = allTrajs
+        .where((t) =>
+            t.estimatedLaunchSpeedKmh != null &&
+            t.estimatedLaunchSpeedKmh! > 0)
+        .toList(growable: false);
+    final hasSpeed = speedShots.isNotEmpty || allTrajs.isNotEmpty;
+    final fastest = analytics.fastestShots;
+
+    final indexedShots = <(int shotNo, ShuttleTrajectorySegment seg)>[
+      for (var i = 0; i < allTrajs.length; i++) (i + 1, allTrajs[i]),
+    ];
+    final upperShotCount =
+        indexedShots.where((e) => e.$2.hitter == PlayerSide.upper).length;
+    final lowerShotCount =
+        indexedShots.where((e) => e.$2.hitter == PlayerSide.lower).length;
+    final filteredShots = _sideFilter == null
+        ? indexedShots
+        : indexedShots.where((e) => e.$2.hitter == _sideFilter).toList();
+    final visibleShots = (!_showAllShots && filteredShots.length > 8)
+        ? filteredShots.sublist(0, 8)
+        : filteredShots;
+
+    final maxAvgLaunch = math.max(
+      40.0,
+      math.max(upper.avgLaunchSpeedKmh, lower.avgLaunchSpeedKmh),
+    );
+
+    const priorityTypes = [
+      ShotType.smash,
+      ShotType.drive,
+      ShotType.clear,
+      ShotType.drop,
+      ShotType.lift,
+      ShotType.serveDeep,
+      ShotType.serveShort,
+    ];
+    var maxTypeSpeed = 40.0;
+    for (final t in priorityTypes) {
+      maxTypeSpeed = math.max(
+        maxTypeSpeed,
+        math.max(
+          upper.avgSpeedByShotType[t] ?? 0.0,
+          lower.avgSpeedByShotType[t] ?? 0.0,
+        ),
+      );
+    }
+
+    if (!hasSpeed) {
+      return Text(
+        strings.t('tactical_no_data'),
+        style: const TextStyle(color: Colors.white60, fontSize: 12),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _SpeedPeakTile(
+                label: '${strings.t('upper_player')} · ${strings.t('v104_peak_speed')}',
+                speedKmh: upper.peakLaunchSpeedKmh,
+                subtitle: upper.peakSpeedShotType != null
+                    ? _shotLabel(upper.peakSpeedShotType!)
+                    : '--',
+                color: AppColors.upperPlayerRed,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _SpeedPeakTile(
+                label: '${strings.t('lower_player')} · ${strings.t('v104_peak_speed')}',
+                speedKmh: lower.peakLaunchSpeedKmh,
+                subtitle: lower.peakSpeedShotType != null
+                    ? _shotLabel(lower.peakSpeedShotType!)
+                    : '--',
+                color: AppColors.lowerPlayerBlue,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _DualMetricBar(
+          label: strings.t('v104_avg_launch_speed'),
+          upperValue: upper.avgLaunchSpeedKmh,
+          lowerValue: lower.avgLaunchSpeedKmh,
+          maxScale: maxAvgLaunch,
+          upperText: '${upper.avgLaunchSpeedKmh.round()} km/h',
+          lowerText: '${lower.avgLaunchSpeedKmh.round()} km/h',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${strings.t('v104_avg_flight_speed')}: '
+          '${strings.t('upper_player')} ${upper.avgFlightSpeedKmh.round()} km/h · '
+          '${strings.t('lower_player')} ${lower.avgFlightSpeedKmh.round()} km/h',
+          style: const TextStyle(fontSize: 11, color: Colors.white60),
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ChoiceChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  strings.t('stats_tab_timeline_detail'),
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                selected: _subTabIndex == 0,
+                onSelected: (_) => setState(() => _subTabIndex = 0),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  strings.t('stats_tab_by_shot_type'),
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                selected: _subTabIndex == 1,
+                onSelected: (_) => setState(() => _subTabIndex = 1),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  strings.t('stats_tab_top5'),
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                selected: _subTabIndex == 2,
+                onSelected: (_) => setState(() => _subTabIndex = 2),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (_subTabIndex == 0) ...[
+          Text(
+            strings.t('v104_speed_timeline'),
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 118,
+            width: double.infinity,
+            child: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF15191D),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+              child: CustomPaint(
+                painter: _SpeedTimelinePainter(shots: speedShots),
+              ),
+            ),
+          ),
+          if (indexedShots.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              strings.t('v104_all_shots_speed'),
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    '${strings.t('v104_filter_all')} (${indexedShots.length})',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  selected: _sideFilter == null,
+                  onSelected: (_) => setState(() => _sideFilter = null),
+                ),
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    '${strings.t('upper_player')} ($upperShotCount)',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  selected: _sideFilter == PlayerSide.upper,
+                  onSelected: (_) =>
+                      setState(() => _sideFilter = PlayerSide.upper),
+                ),
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    '${strings.t('lower_player')} ($lowerShotCount)',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  selected: _sideFilter == PlayerSide.lower,
+                  onSelected: (_) =>
+                      setState(() => _sideFilter = PlayerSide.lower),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFF15191D),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < visibleShots.length; i++) ...[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        color: Colors.white.withValues(alpha: 0.06),
+                      ),
+                    Builder(
+                      builder: (context) {
+                        final shotNo = visibleShots[i].$1;
+                        final seg = visibleShots[i].$2;
+                        final isUpper = seg.hitter == PlayerSide.upper;
+                        final hitterText = seg.hitter == null
+                            ? '--'
+                            : (isUpper
+                                ? strings.t('upper_player')
+                                : strings.t('lower_player'));
+                        final typeText = seg.shotType != null
+                            ? strings.shortLabel(seg.shotType!.i18nKey)
+                            : '--';
+                        final launchKmh = seg.estimatedLaunchSpeedKmh;
+                        final flightKmh = seg.avgFlightSpeedKmh;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 34,
+                                child: Text(
+                                  '${strings.t('inspector_shot_prefix')}$shotNo${strings.t('inspector_shot_suffix')}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white60,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: isUpper
+                                      ? AppColors.upperPlayerRed
+                                      : AppColors.lowerPlayerBlue,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '$hitterText · $typeText'
+                                  '${seg.rallyId != null ? ' · R${seg.rallyId}' : ''}'
+                                  ' · F${seg.startFrame}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.white70,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    launchKmh != null && launchKmh > 0
+                                        ? '${launchKmh.round()} km/h'
+                                        : '--',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: launchKmh != null && launchKmh > 0
+                                          ? const Color(0xFFFFD54F)
+                                          : Colors.white38,
+                                    ),
+                                  ),
+                                  if (flightKmh != null && flightKmh > 0)
+                                    Text(
+                                      'avg ${flightKmh.round()}',
+                                      style: const TextStyle(
+                                        fontSize: 9.5,
+                                        color: Colors.white38,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (filteredShots.length > 8)
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                  onPressed: () =>
+                      setState(() => _showAllShots = !_showAllShots),
+                  icon: Icon(
+                    _showAllShots
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _showAllShots
+                        ? strings.t('v104_collapse')
+                        : '${strings.t('v104_expand_all')} (${filteredShots.length})',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+          ],
+        ] else if (_subTabIndex == 1) ...[
+          Text(
+            strings.t('v104_speed_by_shot'),
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (!priorityTypes.any(
+            (t) =>
+                (upper.avgSpeedByShotType[t] ?? 0) > 0 ||
+                (lower.avgSpeedByShotType[t] ?? 0) > 0,
+          ))
+            Text(
+              strings.t('tactical_no_data'),
+              style: const TextStyle(color: Colors.white60, fontSize: 12),
+            )
+          else
+            for (final t in priorityTypes)
+              if ((upper.avgSpeedByShotType[t] ?? 0) > 0 ||
+                  (lower.avgSpeedByShotType[t] ?? 0) > 0) ...[
+                _DualMetricBar(
+                  label: _shotLabel(t),
+                  upperValue: upper.avgSpeedByShotType[t] ?? 0.0,
+                  lowerValue: lower.avgSpeedByShotType[t] ?? 0.0,
+                  maxScale: maxTypeSpeed,
+                  upperText: (upper.avgSpeedByShotType[t] ?? 0) > 0
+                      ? '${upper.avgSpeedByShotType[t]!.round()} km/h'
+                      : '--',
+                  lowerText: (lower.avgSpeedByShotType[t] ?? 0) > 0
+                      ? '${lower.avgSpeedByShotType[t]!.round()} km/h'
+                      : '--',
+                  upperLabel: strings.t('upper_player'),
+                  lowerLabel: strings.t('lower_player'),
+                ),
+                const SizedBox(height: 6),
+              ],
+        ] else ...[
+          Text(
+            strings.t('v104_top5_fastest'),
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (fastest.isEmpty)
+            Text(
+              strings.t('tactical_no_data'),
+              style: const TextStyle(color: Colors.white60, fontSize: 12),
+            )
+          else
+            for (var idx = 0; idx < fastest.length; idx++)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Text(
+                        '#${idx + 1}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: idx == 0
+                              ? const Color(0xFFFFD54F)
+                              : Colors.white60,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: fastest[idx].hitter == PlayerSide.upper
+                            ? AppColors.upperPlayerRed
+                            : AppColors.lowerPlayerBlue,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${fastest[idx].hitter == PlayerSide.upper ? strings.t('upper_player') : strings.t('lower_player')}'
+                        '${fastest[idx].shotType != null ? ' · ${_shotLabel(fastest[idx].shotType!)}' : ''}'
+                        '${fastest[idx].rallyId != null ? ' · ${strings.t('rally')} ${fastest[idx].rallyId}' : ''}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.white70,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(
+                      '${fastest[idx].launchSpeedKmh.round()} km/h',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFFFD54F),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+        ],
+        const SizedBox(height: 8),
+        Text(
+          strings.t('v104_speed_footnote'),
+          style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+        ),
+      ],
+    );
+  }
+}
+
+class _SpeedPeakTile extends StatelessWidget {
+  const _SpeedPeakTile({
+    required this.label,
+    required this.speedKmh,
+    required this.subtitle,
+    required this.color,
+  });
+
+  final String label;
+  final double speedKmh;
+  final String subtitle;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11, color: Colors.white70),
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            speedKmh > 0 ? '${speedKmh.round()} km/h' : '--',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: const TextStyle(fontSize: 10.5, color: Colors.white60),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SpeedTimelinePainter extends CustomPainter {
+  _SpeedTimelinePainter({required this.shots});
+
+  final List<ShuttleTrajectorySegment> shots;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (shots.isEmpty) return;
+    const leftPad = 32.0;
+    const rightPad = 10.0;
+    const topPad = 14.0;
+    const bottomPad = 12.0;
+    final plotW = math.max(10.0, size.width - leftPad - rightPad);
+    final plotH = math.max(10.0, size.height - topPad - bottomPad);
+
+    var peakVal = 100.0;
+    var peakIdx = 0;
+    for (var i = 0; i < shots.length; i++) {
+      final v = shots[i].estimatedLaunchSpeedKmh ?? 0.0;
+      if (v > peakVal) {
+        peakVal = v;
+        peakIdx = i;
+      }
+    }
+    final maxScale = ((peakVal / 50.0).ceil() * 50.0).clamp(150.0, 400.0);
+
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.10)
+      ..strokeWidth = 1.0;
+
+    for (final tick in [0.0, maxScale * 0.5, maxScale]) {
+      final y = topPad + plotH * (1.0 - tick / maxScale);
+      canvas.drawLine(Offset(leftPad, y), Offset(leftPad + plotW, y), gridPaint);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${tick.round()}',
+          style: const TextStyle(color: Colors.white54, fontSize: 9.5),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(2, y - tp.height / 2));
+    }
+
+    final pts = <Offset>[];
+    for (var i = 0; i < shots.length; i++) {
+      final fracX = shots.length == 1 ? 0.5 : i / (shots.length - 1);
+      final x = leftPad + fracX * plotW;
+      final v = (shots[i].estimatedLaunchSpeedKmh ?? 0.0).clamp(0.0, maxScale);
+      final y = topPad + plotH * (1.0 - v / maxScale);
+      pts.add(Offset(x, y));
+    }
+
+    if (pts.length >= 2) {
+      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (var i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].dx, pts[i].dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.35)
+          ..strokeWidth = 1.6
+          ..style = PaintingStyle.stroke,
+      );
+    }
+
+    for (var i = 0; i < pts.length; i++) {
+      final pt = pts[i];
+      final color = shots[i].hitter == PlayerSide.upper
+          ? AppColors.upperPlayerRed
+          : AppColors.lowerPlayerBlue;
+      final isPeak = i == peakIdx;
+      canvas.drawCircle(pt, isPeak ? 4.8 : 3.2, Paint()..color = color);
+      if (isPeak) {
+        canvas.drawCircle(
+          pt,
+          4.8,
+          Paint()
+            ..color = const Color(0xFFFFD54F)
+            ..strokeWidth = 1.6
+            ..style = PaintingStyle.stroke,
+        );
+        final peakLabel = '${(shots[i].estimatedLaunchSpeedKmh ?? 0).round()} km/h';
+        final tp = TextPainter(
+          text: TextSpan(
+            text: peakLabel,
+            style: const TextStyle(
+              color: Color(0xFFFFD54F),
+              fontSize: 9.5,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(
+          canvas,
+          Offset(
+            (pt.dx - tp.width / 2).clamp(leftPad, size.width - tp.width - 2),
+            math.max(0.0, pt.dy - tp.height - 4),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpeedTimelinePainter oldDelegate) =>
+      oldDelegate.shots != shots;
+}
+
+class _MovementDistanceComparisonBody extends StatelessWidget {
+  const _MovementDistanceComparisonBody({
     required this.upper,
     required this.lower,
     required this.strings,
@@ -84,84 +903,67 @@ class _MovementDistanceComparisonCard extends StatelessWidget {
     final diff = (upper.avgPathDistancePerShot - lower.avgPathDistancePerShot);
     final hasShots = upper.shotCount > 0 || lower.shotCount > 0;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _CardHeader(
-              icon: Icons.directions_run_rounded,
-              title: strings.t('v103_avg_dist_title'),
-            ),
-            const SizedBox(height: 12),
-            if (!hasShots)
-              Text(
-                strings.t('tactical_no_data'),
-                style: const TextStyle(color: Colors.white60, fontSize: 12),
-              )
-            else ...[
-              _DualMetricBar(
-                label: strings.t('v103_path_per_shot'),
-                upperValue: upper.avgPathDistancePerShot,
-                lowerValue: lower.avgPathDistancePerShot,
-                maxScale: maxPath,
-                upperText:
-                    '${upper.avgPathDistancePerShot.toStringAsFixed(2)} $unit',
-                lowerText:
-                    '${lower.avgPathDistancePerShot.toStringAsFixed(2)} $unit',
-                upperLabel: strings.t('upper_player'),
-                lowerLabel: strings.t('lower_player'),
-              ),
-              const SizedBox(height: 12),
-              _DualMetricBar(
-                label: strings.t('v103_react_disp_per_shot'),
-                upperValue: upper.avgReactDisplacementPerShot,
-                lowerValue: lower.avgReactDisplacementPerShot,
-                maxScale: maxReact,
-                upperText:
-                    '${upper.avgReactDisplacementPerShot.toStringAsFixed(2)} $unit',
-                lowerText:
-                    '${lower.avgReactDisplacementPerShot.toStringAsFixed(2)} $unit',
-                upperLabel: strings.t('upper_player'),
-                lowerLabel: strings.t('lower_player'),
-              ),
-              const Divider(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '${strings.t('v103_max_single_shot')}: '
-                    '${strings.t('upper_player')} ${upper.maxSingleShotDistance.toStringAsFixed(2)}$unitM · '
-                    '${strings.t('lower_player')} ${lower.maxSingleShotDistance.toStringAsFixed(2)}$unitM',
-                    style: const TextStyle(fontSize: 11.5, color: Colors.white70),
-                  ),
-                ],
-              ),
-              if (upper.shotCount > 0 && lower.shotCount > 0) ...[
-                const SizedBox(height: 6),
-                Text(
-                  diff.abs() < 0.05
-                      ? strings.t('v103_dist_even')
-                      : '${diff > 0 ? strings.t('lower_player') : strings.t('upper_player')} '
-                          '${strings.t('v103_dist_saves')} ${diff.abs().toStringAsFixed(2)} $unit',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.courtGreen,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ],
-          ],
+    if (!hasShots) {
+      return Text(
+        strings.t('tactical_no_data'),
+        style: const TextStyle(color: Colors.white60, fontSize: 12),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _DualMetricBar(
+          label: strings.t('v103_path_per_shot'),
+          upperValue: upper.avgPathDistancePerShot,
+          lowerValue: lower.avgPathDistancePerShot,
+          maxScale: maxPath,
+          upperText: '${upper.avgPathDistancePerShot.toStringAsFixed(2)} $unit',
+          lowerText: '${lower.avgPathDistancePerShot.toStringAsFixed(2)} $unit',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
         ),
-      ),
+        const SizedBox(height: 12),
+        _DualMetricBar(
+          label: strings.t('v103_react_disp_per_shot'),
+          upperValue: upper.avgReactDisplacementPerShot,
+          lowerValue: lower.avgReactDisplacementPerShot,
+          maxScale: maxReact,
+          upperText:
+              '${upper.avgReactDisplacementPerShot.toStringAsFixed(2)} $unit',
+          lowerText:
+              '${lower.avgReactDisplacementPerShot.toStringAsFixed(2)} $unit',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const Divider(height: 20),
+        Text(
+          '${strings.t('v103_max_single_shot')}: '
+          '${strings.t('upper_player')} ${upper.maxSingleShotDistance.toStringAsFixed(2)}$unitM · '
+          '${strings.t('lower_player')} ${lower.maxSingleShotDistance.toStringAsFixed(2)}$unitM',
+          style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+        ),
+        if (upper.shotCount > 0 && lower.shotCount > 0) ...[
+          const SizedBox(height: 6),
+          Text(
+            diff.abs() < 0.05
+                ? strings.t('v103_dist_even')
+                : '${diff > 0 ? strings.t('lower_player') : strings.t('upper_player')} '
+                    '${strings.t('v103_dist_saves')} ${diff.abs().toStringAsFixed(2)} $unit',
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.courtGreen,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
 
-class _MovementEfficiencyComparisonCard extends StatelessWidget {
-  const _MovementEfficiencyComparisonCard({
+class _MovementEfficiencyComparisonBody extends StatelessWidget {
+  const _MovementEfficiencyComparisonBody({
     required this.upper,
     required this.lower,
     required this.strings,
@@ -174,88 +976,78 @@ class _MovementEfficiencyComparisonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasShots = upper.shotCount > 0 || lower.shotCount > 0;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    if (!hasShots) {
+      return Text(
+        strings.t('tactical_no_data'),
+        style: const TextStyle(color: Colors.white60, fontSize: 12),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            _CardHeader(
-              icon: Icons.speed_rounded,
-              title: strings.t('v103_efficiency_title'),
+            Expanded(
+              child: _ScoreTile(
+                label: strings.t('upper_player'),
+                score: upper.efficiencyScore,
+                color: AppColors.upperPlayerRed,
+              ),
             ),
-            const SizedBox(height: 12),
-            if (!hasShots)
-              Text(
-                strings.t('tactical_no_data'),
-                style: const TextStyle(color: Colors.white60, fontSize: 12),
-              )
-            else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: _ScoreTile(
-                      label: strings.t('upper_player'),
-                      score: upper.efficiencyScore,
-                      color: AppColors.upperPlayerRed,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _ScoreTile(
-                      label: strings.t('lower_player'),
-                      score: lower.efficiencyScore,
-                      color: AppColors.lowerPlayerBlue,
-                    ),
-                  ),
-                ],
+            const SizedBox(width: 12),
+            Expanded(
+              child: _ScoreTile(
+                label: strings.t('lower_player'),
+                score: lower.efficiencyScore,
+                color: AppColors.lowerPlayerBlue,
               ),
-              const SizedBox(height: 14),
-              _DualMetricBar(
-                label: strings.t('v103_eff_leverage'),
-                upperValue: upper.displacementLeverage,
-                lowerValue: lower.displacementLeverage,
-                maxScale: math.max(
-                  2.0,
-                  math.max(upper.displacementLeverage, lower.displacementLeverage),
-                ),
-                upperText: '${upper.displacementLeverage.toStringAsFixed(2)}x',
-                lowerText: '${lower.displacementLeverage.toStringAsFixed(2)}x',
-                upperLabel: strings.t('upper_player'),
-                lowerLabel: strings.t('lower_player'),
-              ),
-              const SizedBox(height: 10),
-              _DualMetricBar(
-                label: strings.t('v103_eff_directness'),
-                upperValue: upper.stepDirectness,
-                lowerValue: lower.stepDirectness,
-                maxScale: 1.0,
-                upperText: '${(upper.stepDirectness * 100).round()}%',
-                lowerText: '${(lower.stepDirectness * 100).round()}%',
-                upperLabel: strings.t('upper_player'),
-                lowerLabel: strings.t('lower_player'),
-              ),
-              const SizedBox(height: 10),
-              _DualMetricBar(
-                label: strings.t('v103_eff_quality'),
-                upperValue: upper.arrivalQuality,
-                lowerValue: lower.arrivalQuality,
-                maxScale: 1.0,
-                upperText: '${(upper.arrivalQuality * 100).round()}%',
-                lowerText: '${(lower.arrivalQuality * 100).round()}%',
-                upperLabel: strings.t('upper_player'),
-                lowerLabel: strings.t('lower_player'),
-              ),
-            ],
+            ),
           ],
         ),
-      ),
+        const SizedBox(height: 14),
+        _DualMetricBar(
+          label: strings.t('v103_eff_leverage'),
+          upperValue: upper.displacementLeverage,
+          lowerValue: lower.displacementLeverage,
+          maxScale: math.max(
+            2.0,
+            math.max(upper.displacementLeverage, lower.displacementLeverage),
+          ),
+          upperText: '${upper.displacementLeverage.toStringAsFixed(2)}x',
+          lowerText: '${lower.displacementLeverage.toStringAsFixed(2)}x',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const SizedBox(height: 10),
+        _DualMetricBar(
+          label: strings.t('v103_eff_directness'),
+          upperValue: upper.stepDirectness,
+          lowerValue: lower.stepDirectness,
+          maxScale: 1.0,
+          upperText: '${(upper.stepDirectness * 100).round()}%',
+          lowerText: '${(lower.stepDirectness * 100).round()}%',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const SizedBox(height: 10),
+        _DualMetricBar(
+          label: strings.t('v103_eff_quality'),
+          upperValue: upper.arrivalQuality,
+          lowerValue: lower.arrivalQuality,
+          maxScale: 1.0,
+          upperText: '${(upper.arrivalQuality * 100).round()}%',
+          lowerText: '${(lower.arrivalQuality * 100).round()}%',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+      ],
     );
   }
 }
 
-class _ShotTypeAndServeZoneCard extends StatelessWidget {
-  const _ShotTypeAndServeZoneCard({
+class _ShotTypeAndServeZoneBody extends StatelessWidget {
+  const _ShotTypeAndServeZoneBody({
     required this.upper,
     required this.lower,
     required this.strings,
@@ -265,16 +1057,7 @@ class _ShotTypeAndServeZoneCard extends StatelessWidget {
   final PlayerTacticalMetrics lower;
   final AppStrings strings;
 
-  String _shotLabel(ShotType t) => switch (t) {
-        ShotType.serveShort => strings.t('shot_serve_short'),
-        ShotType.serveDeep => strings.t('shot_serve_deep'),
-        ShotType.clear => strings.t('shot_clear'),
-        ShotType.drop => strings.t('shot_drop'),
-        ShotType.smash => strings.t('shot_smash'),
-        ShotType.drive => strings.t('shot_drive'),
-        ShotType.lift => strings.t('shot_lift'),
-        ShotType.netShot => strings.t('shot_net'),
-      };
+  String _shotLabel(ShotType t) => strings.t(t.i18nKey);
 
   @override
   Widget build(BuildContext context) {
@@ -285,79 +1068,67 @@ class _ShotTypeAndServeZoneCard extends StatelessWidget {
       maxCat = math.max(maxCat, lower.shotTypeCounts[t] ?? 0);
     }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _CardHeader(
-              icon: Icons.category_outlined,
-              title: strings.t('v103_shot_types_title'),
+    if (total == 0) {
+      return Text(
+        strings.t('tactical_no_data'),
+        style: const TextStyle(color: Colors.white60, fontSize: 12),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final t in ShotType.values)
+          if ((upper.shotTypeCounts[t] ?? 0) > 0 ||
+              (lower.shotTypeCounts[t] ?? 0) > 0) ...[
+            _DualMetricBar(
+              label: _shotLabel(t),
+              upperValue: (upper.shotTypeCounts[t] ?? 0).toDouble(),
+              lowerValue: (lower.shotTypeCounts[t] ?? 0).toDouble(),
+              maxScale: maxCat.toDouble(),
+              upperText: '${upper.shotTypeCounts[t] ?? 0}',
+              lowerText: '${lower.shotTypeCounts[t] ?? 0}',
+              upperLabel: strings.t('upper_player'),
+              lowerLabel: strings.t('lower_player'),
             ),
-            const SizedBox(height: 12),
-            if (total == 0)
-              Text(
-                strings.t('tactical_no_data'),
-                style: const TextStyle(color: Colors.white60, fontSize: 12),
-              )
-            else ...[
-              for (final t in ShotType.values)
-                if ((upper.shotTypeCounts[t] ?? 0) > 0 ||
-                    (lower.shotTypeCounts[t] ?? 0) > 0) ...[
-                  _DualMetricBar(
-                    label: _shotLabel(t),
-                    upperValue: (upper.shotTypeCounts[t] ?? 0).toDouble(),
-                    lowerValue: (lower.shotTypeCounts[t] ?? 0).toDouble(),
-                    maxScale: maxCat.toDouble(),
-                    upperText: '${upper.shotTypeCounts[t] ?? 0}',
-                    lowerText: '${lower.shotTypeCounts[t] ?? 0}',
-                    upperLabel: strings.t('upper_player'),
-                    lowerLabel: strings.t('lower_player'),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-              const Divider(height: 20),
-              // 直线 vs 斜线比例
-              Text(
-                '${strings.t('v103_cross_court_ratio')}: '
-                '${strings.t('upper_player')} ${(upper.crossCourtRatio * 100).round()}% · '
-                '${strings.t('lower_player')} ${(lower.crossCourtRatio * 100).round()}%',
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
+            const SizedBox(height: 8),
+          ],
+        const Divider(height: 20),
+        Text(
+          '${strings.t('v103_cross_court_ratio')}: '
+          '${strings.t('upper_player')} ${(upper.crossCourtRatio * 100).round()}% · '
+          '${strings.t('lower_player')} ${(lower.crossCourtRatio * 100).round()}%',
+          style: const TextStyle(fontSize: 12, color: Colors.white70),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          strings.t('v103_serve_zones_title'),
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var z = 1; z <= 5; z++)
+              _ServeZoneChip(
+                zone: z,
+                label: strings.t('serve_zone_$z'),
+                upperCount: upper.serveZoneCounts[z] ?? 0,
+                lowerCount: lower.serveZoneCounts[z] ?? 0,
               ),
-              const SizedBox(height: 10),
-              // 发球 1~5 号区分布徽章
-              Text(
-                strings.t('v103_serve_zones_title'),
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (var z = 1; z <= 5; z++)
-                    _ServeZoneChip(
-                      zone: z,
-                      label: strings.t('serve_zone_$z'),
-                      upperCount: upper.serveZoneCounts[z] ?? 0,
-                      lowerCount: lower.serveZoneCounts[z] ?? 0,
-                    ),
-                ],
-              ),
-            ],
           ],
         ),
-      ),
+      ],
     );
   }
 }
 
-class _NineGridDistributionCard extends StatelessWidget {
-  const _NineGridDistributionCard({
+class _NineGridDistributionBody extends StatelessWidget {
+  const _NineGridDistributionBody({
     required this.upperHalf,
     required this.lowerHalf,
     required this.overall,
@@ -371,68 +1142,58 @@ class _NineGridDistributionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+    if (overall.totalCount == 0) {
+      return Text(
+        strings.t('tactical_no_data'),
+        style: const TextStyle(color: Colors.white60, fontSize: 12),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _CardHeader(
-              icon: Icons.grid_on_rounded,
-              title: strings.t('v103_nine_grid_title'),
-            ),
-            const SizedBox(height: 10),
-            if (overall.totalCount == 0)
-              Text(
-                strings.t('tactical_no_data'),
-                style: const TextStyle(color: Colors.white60, fontSize: 12),
-              )
-            else ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: _MiniNineGrid(
-                      title: strings.t('v103_upper_half_grid'),
-                      stats: upperHalf,
-                      accent: AppColors.lowerPlayerBlue,
-                      rowLabels: [
-                        strings.t('zone_back'),
-                        strings.t('zone_mid'),
-                        strings.t('zone_front'),
-                      ],
-                      reverseRows: true,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _MiniNineGrid(
-                      title: strings.t('v103_lower_half_grid'),
-                      stats: lowerHalf,
-                      accent: AppColors.upperPlayerRed,
-                      rowLabels: [
-                        strings.t('zone_front'),
-                        strings.t('zone_mid'),
-                        strings.t('zone_back'),
-                      ],
-                      reverseRows: false,
-                    ),
-                  ),
+            Expanded(
+              child: _MiniNineGrid(
+                title: strings.t('v103_upper_half_grid'),
+                stats: upperHalf,
+                accent: AppColors.lowerPlayerBlue,
+                rowLabels: [
+                  strings.t('zone_back'),
+                  strings.t('zone_mid'),
+                  strings.t('zone_front'),
                 ],
+                reverseRows: true,
               ),
-              const Divider(height: 20),
-              Text(
-                '${strings.t('kpi_spread_entropy')}: ${(overall.spreadEntropy * 100).round()}% · '
-                '${strings.t('v103_out_breakdown')}: '
-                '${strings.t('v103_out_back')} ${overall.outBackCount} / '
-                '${strings.t('v103_out_left')} ${overall.outLeftCount} / '
-                '${strings.t('v103_out_right')} ${overall.outRightCount}',
-                style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _MiniNineGrid(
+                title: strings.t('v103_lower_half_grid'),
+                stats: lowerHalf,
+                accent: AppColors.upperPlayerRed,
+                rowLabels: [
+                  strings.t('zone_front'),
+                  strings.t('zone_mid'),
+                  strings.t('zone_back'),
+                ],
+                reverseRows: false,
               ),
-            ],
+            ),
           ],
         ),
-      ),
+        const Divider(height: 20),
+        Text(
+          '${strings.t('kpi_spread_entropy')}: ${(overall.spreadEntropy * 100).round()}% · '
+          '${strings.t('v103_out_breakdown')}: '
+          '${strings.t('v103_out_back')} ${overall.outBackCount} / '
+          '${strings.t('v103_out_left')} ${overall.outLeftCount} / '
+          '${strings.t('v103_out_right')} ${overall.outRightCount}',
+          style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+        ),
+      ],
     );
   }
 }
@@ -509,31 +1270,6 @@ class _MiniNineGrid extends StatelessWidget {
             },
           ),
         ],
-      ],
-    );
-  }
-}
-
-class _CardHeader extends StatelessWidget {
-  const _CardHeader({required this.icon, required this.title});
-  final IconData icon;
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, color: AppColors.courtGreen, size: 18),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            title,
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontWeight: FontWeight.bold),
-          ),
-        ),
       ],
     );
   }

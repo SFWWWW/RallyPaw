@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n/app_strings.dart';
 import '../../domain/algorithms/court_mapper.dart';
 import '../../domain/models/court_models.dart';
 import '../../domain/models/point2d.dart';
@@ -29,6 +31,12 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
   bool _detecting = false;
   String? _feedback;
 
+  int? _editingCornerIndex;
+  double _nudgeStepPx = 1.0;
+  TapDownDetails? _pendingTapDown;
+  Offset? _lastDoubleTapLocalPos;
+  Timer? _nudgeRepeatTimer;
+
   @override
   void initState() {
     super.initState();
@@ -38,6 +46,12 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
       _roi = existing.roi;
       _midHeight = existing.midHeight;
     }
+  }
+
+  @override
+  void dispose() {
+    _nudgeRepeatTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _runAutoDetect() async {
@@ -69,7 +83,17 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
     });
   }
 
+  void _recomputeProjectionFromCorners(int frameWidth, int frameHeight) {
+    if (_corners.length == 4) {
+      final cc = CourtCorners.fromList(_corners);
+      _roi = CourtMapper.computeExpandedRoi(cc, frameWidth, frameHeight);
+      _midHeight = CourtMapper(cc).midHeight;
+    }
+  }
+
   void _onTapTemplate(TapDownDetails details, BoxConstraints constraints) {
+    // 处于底部微调模式时屏蔽画布单点，避免手指误碰导致角点偏移
+    if (_editingCornerIndex != null) return;
     final frame = ref.read(workflowDraftProvider).templateFrame;
     if (frame == null) return;
 
@@ -97,12 +121,63 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
         _corners.add(pt);
       }
 
-      if (_corners.length == 4) {
-        final cc = CourtCorners.fromList(_corners);
-        _roi = CourtMapper.computeExpandedRoi(cc, frame.width, frame.height);
-        _midHeight = CourtMapper(cc).midHeight;
-      }
+      _recomputeProjectionFromCorners(frame.width, frame.height);
     });
+  }
+
+  void _onDoubleTapTemplate(BoxConstraints constraints) {
+    final frame = ref.read(workflowDraftProvider).templateFrame;
+    final localPos = _lastDoubleTapLocalPos;
+    if (frame == null || _corners.isEmpty || localPos == null) return;
+
+    final invSx = constraints.maxWidth / frame.width;
+    final invSy = constraints.maxHeight / frame.height;
+    var nearestIdx = 0;
+    var minScreenDist = double.infinity;
+    for (var i = 0; i < _corners.length; i++) {
+      final cornerScreen = Offset(_corners[i].x * invSx, _corners[i].y * invSy);
+      final d = (cornerScreen - localPos).distance;
+      if (d < minScreenDist) {
+        minScreenDist = d;
+        nearestIdx = i;
+      }
+    }
+
+    if (minScreenDist <= 48.0 || _corners.length == 4) {
+      setState(() {
+        _editingCornerIndex = nearestIdx;
+      });
+    }
+  }
+
+  void _nudgeCorner(double dx, double dy) {
+    final idx = _editingCornerIndex;
+    final frame = ref.read(workflowDraftProvider).templateFrame;
+    if (idx == null || frame == null || idx < 0 || idx >= _corners.length) {
+      return;
+    }
+    setState(() {
+      final cur = _corners[idx];
+      _corners[idx] = Point2D(
+        (cur.x + dx * _nudgeStepPx).clamp(0.0, frame.width - 1.0),
+        (cur.y + dy * _nudgeStepPx).clamp(0.0, frame.height - 1.0),
+      );
+      _recomputeProjectionFromCorners(frame.width, frame.height);
+    });
+  }
+
+  void _startContinuousNudge(double dx, double dy) {
+    _nudgeCorner(dx, dy);
+    _nudgeRepeatTimer?.cancel();
+    _nudgeRepeatTimer = Timer.periodic(
+      const Duration(milliseconds: 70),
+      (_) => _nudgeCorner(dx, dy),
+    );
+  }
+
+  void _stopContinuousNudge() {
+    _nudgeRepeatTimer?.cancel();
+    _nudgeRepeatTimer = null;
   }
 
   void _confirmAndProceed() {
@@ -148,11 +223,13 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
                 const SizedBox(width: 10),
                 OutlinedButton.icon(
                   onPressed: () {
+                    _stopContinuousNudge();
                     setState(() {
                       _corners.clear();
                       _roi = null;
                       _midHeight = null;
                       _feedback = null;
+                      _editingCornerIndex = null;
                     });
                   },
                   icon: const Icon(Icons.restart_alt),
@@ -164,15 +241,31 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
           if (_detecting) const LinearProgressIndicator(),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Text(
-              _feedback ??
-                  (_corners.length == 4
-                      ? s.t('corner_ready')
-                      : '${s.t('corner_hint')} (${_corners.length}/4)'),
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: Colors.white70),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _feedback ??
+                      (_corners.length == 4
+                          ? s.t('corner_ready')
+                          : '${s.t('corner_hint')} (${_corners.length}/4)'),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: Colors.white70),
+                ),
+                if (_corners.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      s.t('corner_double_tap_hint'),
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: const Color(0xFFFFD54F), fontSize: 11),
+                    ),
+                  ),
+              ],
             ),
           ),
           Expanded(
@@ -187,7 +280,18 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
                         child: LayoutBuilder(
                           builder: (context, constraints) {
                             return GestureDetector(
-                              onTapDown: (d) => _onTapTemplate(d, constraints),
+                              onTapDown: (d) => _pendingTapDown = d,
+                              onTap: () {
+                                final d = _pendingTapDown;
+                                _pendingTapDown = null;
+                                if (d != null) {
+                                  _onTapTemplate(d, constraints);
+                                }
+                              },
+                              onDoubleTapDown: (d) =>
+                                  _lastDoubleTapLocalPos = d.localPosition,
+                              onDoubleTap: () =>
+                                  _onDoubleTapTemplate(constraints),
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
@@ -207,6 +311,7 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
                                       showSkeletons: false,
                                       showPlayerTrajectories: false,
                                       showShuttlecockTrajectory: false,
+                                      activeCornerIndex: _editingCornerIndex,
                                     ),
                                   ),
                                 ],
@@ -219,19 +324,194 @@ class _CourtAnnotationScreenState extends ConsumerState<CourtAnnotationScreen> {
                   ),
           ),
           SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _corners.length == 4 ? _confirmAndProceed : null,
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: Text(s.t('apply_corners')),
-                ),
-              ),
-            ),
+            child: _editingCornerIndex != null &&
+                    _editingCornerIndex! < _corners.length
+                ? _buildCornerNudgePanel(s)
+                : Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed:
+                            _corners.length == 4 ? _confirmAndProceed : null,
+                        icon: const Icon(Icons.check_circle_outline),
+                        label: Text(s.t('apply_corners')),
+                      ),
+                    ),
+                  ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildCornerNudgePanel(AppStrings s) {
+    final idx = _editingCornerIndex!;
+    final pt = _corners[idx];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF192027),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFFFD54F).withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.my_location,
+                size: 16,
+                color: Color(0xFFFFD54F),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${s.t('corner_nudge_title')} #${idx + 1} (${pt.x.round()}, ${pt.y.round()})',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFFFD54F),
+                  ),
+                ),
+              ),
+              ActionChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  '${_nudgeStepPx.round()}px',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                onPressed: () {
+                  setState(() {
+                    _nudgeStepPx = _nudgeStepPx == 1.0 ? 5.0 : 1.0;
+                  });
+                },
+              ),
+              const SizedBox(width: 6),
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  _stopContinuousNudge();
+                  setState(() => _editingCornerIndex = null);
+                },
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                icon: const Icon(Icons.check, size: 16),
+                label: Text(s.t('corner_nudge_done')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < _corners.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 4),
+                        ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          label: Text(
+                            '${i + 1}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          selected: idx == i,
+                          onSelected: (_) =>
+                              setState(() => _editingCornerIndex = i),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+              const Spacer(),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _ArrowNudgeButton(
+                    icon: Icons.keyboard_arrow_up,
+                    tooltip: 'Up',
+                    onTapDown: () => _startContinuousNudge(0, -1),
+                    onTapEnd: _stopContinuousNudge,
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _ArrowNudgeButton(
+                        icon: Icons.keyboard_arrow_left,
+                        tooltip: 'Left',
+                        onTapDown: () => _startContinuousNudge(-1, 0),
+                        onTapEnd: _stopContinuousNudge,
+                      ),
+                      const SizedBox(width: 6),
+                      _ArrowNudgeButton(
+                        icon: Icons.keyboard_arrow_down,
+                        tooltip: 'Down',
+                        onTapDown: () => _startContinuousNudge(0, 1),
+                        onTapEnd: _stopContinuousNudge,
+                      ),
+                      const SizedBox(width: 6),
+                      _ArrowNudgeButton(
+                        icon: Icons.keyboard_arrow_right,
+                        tooltip: 'Right',
+                        onTapDown: () => _startContinuousNudge(1, 0),
+                        onTapEnd: _stopContinuousNudge,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ArrowNudgeButton extends StatelessWidget {
+  const _ArrowNudgeButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTapDown,
+    required this.onTapEnd,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTapDown;
+  final VoidCallback onTapEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: GestureDetector(
+        onTapDown: (_) => onTapDown(),
+        onTapUp: (_) => onTapEnd(),
+        onTapCancel: onTapEnd,
+        child: Container(
+          width: 48,
+          height: 36,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+          ),
+          child: Icon(icon, color: Colors.white, size: 22),
+        ),
       ),
     );
   }
