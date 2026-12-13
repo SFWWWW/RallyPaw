@@ -1,7 +1,7 @@
 name: good_badminton_app
 description: "RallyPaw — 跨平台端侧 AI 羽毛球鹰眼分析应用 (Android / iOS / Desktop)"
 publish_to: 'none'
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ^3.12.2

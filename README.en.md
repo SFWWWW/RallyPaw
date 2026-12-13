@@ -37,6 +37,11 @@
   - **Shot Hit-Point Distribution Chart**: Monocular height-parallax-corrected hit points with soft KDE density glow, speed-scaled markers, and front/mid/back court zone breakdown;
   - **Player Position at Hit Moment Chart**: Samples both players' court positions strictly at every strike moment (solid = hitter, ring = receiver) with mean base-position crosshairs;
   - Supports per-rally filtering, pinch-to-zoom, on-the-fly recomputation for older history entries, 300 DPI PNG gallery export, and structured `shot_analytics.json` export.
+- **📊 v1.0.3 Tactical Efficiency & Shot Classification**:
+  - **9-Grid Landing Zone Distribution**: Toggleable 3×3 dual-half percentage overlay on the court, 300 DPI 9-grid PNG export, normalized Shannon spread entropy, and out-of-bounds direction breakdown (baseline / left / right);
+  - **Avg Movement Distance per Shot**: Compares integrated path distance per shot, reaction net displacement, and peak single-shot run between both players;
+  - **Movement-to-Shot Efficiency (0–100)**: Transparent 3-pillar breakdown — Displacement Leverage (opponent forced run / self run), Step Directness Ratio, and Arrival Balance & Corner Pressure;
+  - **8-Class Shot Classification & Serve Zones (1–5)**: Classifies Short Serve (Zones 1–3), Deep Serve (Zones 4–5), Clear, Drop, Smash, Drive, Lift, and Net Shot plus straight vs cross-court ratio.
 - **Extensible Architecture & Localization**:
   - Unified `FrameStreamSource` abstraction with `RealtimeCameraStreamSource` ready for future live camera analysis;
   - Runtime hot-switchable **Chinese / English / Japanese** UI & charts, Material 3 Dark/Light/System themes.
@@ -47,7 +52,9 @@
 
 - **v1.0.0**: End-to-end on-device badminton analysis (YOLO11-Pose / YOLO11-Ball, auto court detection, MediaCodec decode/encode, heatmaps/scatter plots, trilingual UI).
 - **v1.0.1**: **⚡ Turbo Mode** with video frame stride, pose frame-skipping, parallel Pose+Ball inference, dynamic local ball ROI, and optional skip-MP4 mode.
-- **v1.0.2 (Current)**: **Shuttlecock Landing & Trajectory Chart**, **Shot Hit-Point Distribution Chart**, and **Player Position at Hit Moment Chart**, plus 300 DPI PNG exports, `shot_analytics.json`, and Android Release R8 ProGuard keep rules.
+- **v1.0.2**: **Shuttlecock Landing & Trajectory Chart**, **Shot Hit-Point Distribution Chart**, and **Player Position at Hit Moment Chart**, plus 300 DPI PNG exports, `shot_analytics.json`, and Android Release R8 ProGuard keep rules.
+- **v1.0.3 (Current)**: **9-Grid Landing Zone Analysis**, **Avg Movement Distance per Shot**, **Movement-to-Shot Efficiency Comparison**, and **8-Class Shot Classification (with Serve Zones 1–5)**.
+- **v1.1.0 (Planned)**: Personal target-zone drills, 17-keypoint stroke biomechanics check, and longitudinal player progress tracking.
 
 ---
 

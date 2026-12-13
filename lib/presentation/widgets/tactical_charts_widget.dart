@@ -16,18 +16,38 @@ enum TacticalChartType {
   playerHitPositions,
 }
 
-/// v1.02 交互式技战术统计图组件（支持双指缩放、回合过滤、图例与核心指标摘要）。
-class TacticalCourtChartWidget extends StatelessWidget {
+/// v1.02 + v1.03 交互式技战术统计图组件（支持双指缩放、回合过滤、九宫格落点占比热格叠加、图例与核心指标摘要）。
+class TacticalCourtChartWidget extends StatefulWidget {
   const TacticalCourtChartWidget({
     super.key,
     required this.type,
     required this.analytics,
     required this.strings,
+    this.initialShowNineGrid = true,
   });
 
   final TacticalChartType type;
   final ShotAnalyticsSummary analytics;
   final AppStrings strings;
+  final bool initialShowNineGrid;
+
+  @override
+  State<TacticalCourtChartWidget> createState() =>
+      _TacticalCourtChartWidgetState();
+}
+
+class _TacticalCourtChartWidgetState extends State<TacticalCourtChartWidget> {
+  late bool _showNineGrid;
+
+  @override
+  void initState() {
+    super.initState();
+    _showNineGrid = widget.initialShowNineGrid;
+  }
+
+  TacticalChartType get type => widget.type;
+  ShotAnalyticsSummary get analytics => widget.analytics;
+  AppStrings get strings => widget.strings;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +90,19 @@ class TacticalCourtChartWidget extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (type == TacticalChartType.shuttleLandingTrajectory) ...[
+                FilterChip(
+                  label: Text(
+                    strings.t('toggle_nine_grid'),
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  selected: _showNineGrid,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  onSelected: (v) => setState(() => _showNineGrid = v),
+                ),
+                const SizedBox(width: 6),
+              ],
               ..._buildLegend(context),
             ],
           ),
@@ -97,6 +130,7 @@ class TacticalCourtChartWidget extends StatelessWidget {
                               type: type,
                               analytics: analytics,
                               outMarginM: outMarginM,
+                              showNineGrid: _showNineGrid,
                             ),
                           ),
                         ),
@@ -172,6 +206,8 @@ class TacticalCourtChartWidget extends StatelessWidget {
     switch (type) {
       case TacticalChartType.shuttleLandingTrajectory:
         final inPct = (analytics.inCourtRatio * 100).toStringAsFixed(0);
+        final spreadPct =
+            (analytics.overallLandingZones.spreadEntropy * 100).toStringAsFixed(0);
         chips.addAll([
           _KpiBadge(
             label: strings.t('kpi_trajectories'),
@@ -183,9 +219,9 @@ class TacticalCourtChartWidget extends StatelessWidget {
             accent: const Color(0xFF00E676),
           ),
           _KpiBadge(
-            label: strings.t('legend_out_court'),
-            value: '${analytics.outCourtLandingCount}',
-            accent: const Color(0xFFFF5252),
+            label: strings.t('kpi_spread_entropy'),
+            value: '$spreadPct%',
+            accent: const Color(0xFFFFC107),
           ),
         ]);
         break;
@@ -326,11 +362,13 @@ class _TacticalCourtPainter extends CustomPainter {
     required this.type,
     required this.analytics,
     required this.outMarginM,
+    this.showNineGrid = false,
   });
 
   final TacticalChartType type;
   final ShotAnalyticsSummary analytics;
   final double outMarginM;
+  final bool showNineGrid;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -364,9 +402,12 @@ class _TacticalCourtPainter extends CustomPainter {
       Paint()..color = const Color(0xFF0E3B2B).withValues(alpha: 0.45),
     );
 
-    // 先绘制热力底图（仅击球点图）
+    // 先绘制热力底图（击球点图）或九宫格占比热格（落点轨迹图）
     if (type == TacticalChartType.hitPoints && analytics.hitEvents.isNotEmpty) {
       _paintHitHeatmapBackdrop(canvas, courtRect);
+    } else if (type == TacticalChartType.shuttleLandingTrajectory &&
+        showNineGrid) {
+      _paintNineGridOverlay(canvas, mx, my);
     }
 
     // 标准羽毛球场线条
@@ -384,6 +425,80 @@ class _TacticalCourtPainter extends CustomPainter {
         _paintPlayerPositionsAtHit(canvas, mapPt);
         break;
     }
+  }
+
+  void _paintNineGridOverlay(
+    Canvas canvas,
+    double Function(double) mx,
+    double Function(double) my,
+  ) {
+    const w = CourtConstants.courtWidth;
+    const netY = CourtConstants.netY;
+    const colBounds = [0.0, w / 3.0, w * 2.0 / 3.0, w];
+    const depthBounds = [0.0, 2.20, 4.60, 6.70];
+
+    void paintHalf(LandingZoneStats stats, bool isUpperHalf, Color baseColor) {
+      final borderPaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.22)
+        ..strokeWidth = 1.0
+        ..style = PaintingStyle.stroke;
+
+      for (var row = 0; row < 3; row++) {
+        final d1 = depthBounds[row];
+        final d2 = depthBounds[row + 1];
+        final yA = isUpperHalf ? netY - d2 : netY + d1;
+        final yB = isUpperHalf ? netY - d1 : netY + d2;
+        for (var col = 0; col < 3; col++) {
+          final rect = Rect.fromLTRB(
+            mx(colBounds[col]),
+            my(yA),
+            mx(colBounds[col + 1]),
+            my(yB),
+          );
+          final ratio = stats.ratioAt(row, col);
+          final count = stats.countAt(row, col);
+          if (ratio > 0) {
+            final alpha = (0.14 + ratio * 0.62).clamp(0.14, 0.72);
+            canvas.drawRect(
+              rect,
+              Paint()..color = baseColor.withValues(alpha: alpha),
+            );
+          }
+          canvas.drawRect(rect, borderPaint);
+
+          if (count > 0 && rect.width >= 26 && rect.height >= 20) {
+            final pct = '${(ratio * 100).round()}%';
+            final tp = TextPainter(
+              text: TextSpan(
+                text: '$pct\n($count)',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  fontSize: (rect.width * 0.20).clamp(8.5, 12.0),
+                  fontWeight: FontWeight.bold,
+                  height: 1.15,
+                  shadows: const [
+                    Shadow(color: Colors.black87, blurRadius: 3),
+                  ],
+                ),
+              ),
+              textAlign: TextAlign.center,
+              textDirection: TextDirection.ltr,
+            )..layout(maxWidth: rect.width - 2);
+            tp.paint(
+              canvas,
+              Offset(
+                rect.center.dx - tp.width / 2,
+                rect.center.dy - tp.height / 2,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    // 上半场落点多为下场球员进攻所致（青蓝热格），下半场落点多为上场球员进攻所致（暖红热格）
+    paintHalf(analytics.upperHalfLandingZones, true, AppColors.lowerPlayerBlue);
+    paintHalf(analytics.lowerHalfLandingZones, false, AppColors.upperPlayerRed);
   }
 
   void _paintHitHeatmapBackdrop(Canvas canvas, Rect courtRect) {
@@ -748,5 +863,6 @@ class _TacticalCourtPainter extends CustomPainter {
   bool shouldRepaint(covariant _TacticalCourtPainter oldDelegate) =>
       oldDelegate.type != type ||
       oldDelegate.analytics != analytics ||
-      oldDelegate.outMarginM != outMarginM;
+      oldDelegate.outMarginM != outMarginM ||
+      oldDelegate.showNineGrid != showNineGrid;
 }

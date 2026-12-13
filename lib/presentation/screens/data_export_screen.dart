@@ -108,6 +108,19 @@ class DataExportScreen extends ConsumerWidget {
                   ),
                 ),
                 _ExportTile(
+                  icon: Icons.grid_on_rounded,
+                  actionIcon: Icons.save_alt_rounded,
+                  title: s.t('export_landing_zones_png'),
+                  path: result.landingZonesPath,
+                  onTap: (p) => _exportItem(
+                    context,
+                    ref,
+                    s.t('export_success'),
+                    p,
+                    saveAsGalleryVideo: false,
+                  ),
+                ),
+                _ExportTile(
                   icon: Icons.sports_tennis_outlined,
                   actionIcon: Icons.save_alt_rounded,
                   title: s.t('export_hit_points_png'),

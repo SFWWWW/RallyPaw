@@ -120,6 +120,7 @@ class PipelineRunResult {
     this.heatmapPath,
     this.scatterPath,
     this.shuttleLandingPath,
+    this.landingZonesPath,
     this.hitPointsPath,
     this.playerHitPositionsPath,
     this.shotAnalyticsPath,
@@ -141,6 +142,7 @@ class PipelineRunResult {
   final String? heatmapPath;
   final String? scatterPath;
   final String? shuttleLandingPath;
+  final String? landingZonesPath;
   final String? hitPointsPath;
   final String? playerHitPositionsPath;
   final String? shotAnalyticsPath;

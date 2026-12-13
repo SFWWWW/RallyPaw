@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../core/constants/court_constants.dart';
 import 'point2d.dart';
 
@@ -11,6 +13,23 @@ enum PlayerSide {
 
   PlayerSide get opposite =>
       this == PlayerSide.upper ? PlayerSide.lower : PlayerSide.upper;
+}
+
+/// v1.0.3 羽毛球球种分类（含发小球/发后场球细分，共 8 类）。
+enum ShotType {
+  serveShort('serve_short'),
+  serveDeep('serve_deep'),
+  clear('clear'),
+  drop('drop'),
+  smash('smash'),
+  drive('drive'),
+  lift('lift'),
+  netShot('net_shot');
+
+  const ShotType(this.id);
+  final String id;
+
+  bool get isServe => this == ShotType.serveShort || this == ShotType.serveDeep;
 }
 
 /// 单次击球事件记录（包含击球点球场投影、击球瞬间双方站位与运动学特征）。
@@ -128,7 +147,7 @@ class LandingPoint {
       };
 }
 
-/// 单拍羽毛球飞行轨迹段（投影到标准球场 2D 平面）。
+/// 单拍羽毛球飞行轨迹段（投影到标准球场 2D 平面 + v1.0.3 球种与发球区标注）。
 class ShuttleTrajectorySegment {
   const ShuttleTrajectorySegment({
     required this.startFrame,
@@ -138,6 +157,14 @@ class ShuttleTrajectorySegment {
     this.hitter,
     this.landingPoint,
     this.isTerminal = false,
+    this.shotType,
+    this.serveZone,
+    this.isCrossCourt = false,
+    this.flightDurationSec = 0.0,
+    this.courtDistanceM = 0.0,
+    this.avgCourtSpeedMps = 0.0,
+    this.arcRatio = 0.0,
+    this.shotConfidence = 0.0,
   });
 
   final int? rallyId;
@@ -148,11 +175,35 @@ class ShuttleTrajectorySegment {
   final Point2D? landingPoint;
   final bool isTerminal;
 
+  /// v1.0.3 球种分类结果。
+  final ShotType? shotType;
+
+  /// v1.0.3 发球目标 1~5 号区（非发球为 null）：
+  /// 1=网前内角T字区, 2=网前中路, 3=网前外角, 4=后场外角, 5=后场内角。
+  final int? serveZone;
+
+  /// 是否斜线球（横向跨度 >= 2.2m）。
+  final bool isCrossCourt;
+
+  final double flightDurationSec;
+  final double courtDistanceM;
+  final double avgCourtSpeedMps;
+  final double arcRatio;
+  final double shotConfidence;
+
   Map<String, dynamic> toJson() => {
         if (rallyId != null) 'rally_id': rallyId,
         'start_frame': startFrame,
         'end_frame': endFrame,
         if (hitter != null) 'hitter': hitter!.id,
+        if (shotType != null) 'shot_type': shotType!.id,
+        if (serveZone != null) 'serve_zone': serveZone,
+        'is_cross_court': isCrossCourt,
+        'flight_duration_sec': double.parse(flightDurationSec.toStringAsFixed(3)),
+        'court_distance_m': double.parse(courtDistanceM.toStringAsFixed(2)),
+        'avg_court_speed_mps': double.parse(avgCourtSpeedMps.toStringAsFixed(2)),
+        'arc_ratio': double.parse(arcRatio.toStringAsFixed(3)),
+        'shot_confidence': double.parse(shotConfidence.toStringAsFixed(3)),
         'court_points':
             courtPoints.map((p) => p.toList(fractionDigits: 2)).toList(),
         'landing_point': landingPoint?.toList(fractionDigits: 2),
@@ -160,19 +211,433 @@ class ShuttleTrajectorySegment {
       };
 }
 
-/// 整场或单回合的击球与落点综合统计结果（驱动 v1.02 三张技战术图表）。
+/// 单拍移动与效率原始采样（便于按回合实时重算平均击球移动距离与效率对比）。
+class ShotMovementSample {
+  const ShotMovementSample({
+    required this.frame,
+    required this.hitter,
+    required this.selfPathDistanceM,
+    required this.reactDisplacementM,
+    required this.reactPathDistanceM,
+    required this.forcedOpponentDistanceM,
+    required this.arrivalSpeedMps,
+    required this.placementQuality,
+    this.rallyId,
+  });
+
+  final int frame;
+  final int? rallyId;
+  final PlayerSide hitter;
+
+  /// 球员完成本拍的累计路径跑动距离（米，包含回中+启动）。
+  final double selfPathDistanceM;
+
+  /// 对手击球瞬间 -> 我方击球瞬间的直线净位移（米）。
+  final double reactDisplacementM;
+
+  /// 对手击球瞬间 -> 我方击球瞬间的实际折线路径距离（米）。
+  final double reactPathDistanceM;
+
+  /// 本拍迫使对手在下一拍移动的距离（米，若为回合最后一拍则为 0）。
+  final double forcedOpponentDistanceM;
+
+  /// 击球瞬间的球员残余移动速度（m/s）。
+  final double arrivalSpeedMps;
+
+  /// 落点边角压迫度与界内质量分 [0, 1]。
+  final double placementQuality;
+}
+
+/// v1.0.3 九宫格落点占比统计（行：0=前场网前 / 1=中场 / 2=后场底线；列：0=左 / 1=中 / 2=右）。
+class LandingZoneStats {
+  const LandingZoneStats({
+    this.gridCounts = const [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    this.gridRatios = const [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    this.inCourtCount = 0,
+    this.outBackCount = 0,
+    this.outLeftCount = 0,
+    this.outRightCount = 0,
+    this.spreadEntropy = 0.0,
+  });
+
+  static const empty = LandingZoneStats();
+
+  /// 长度固定为 9，索引 `row * 3 + col`（row: 0前/1中/2后，col: 0左/1中/2右）。
+  final List<int> gridCounts;
+  final List<double> gridRatios;
+  final int inCourtCount;
+  final int outBackCount;
+  final int outLeftCount;
+  final int outRightCount;
+
+  /// 归一化香农熵 [0, 1]，衡量九宫格落点分散度 / 调动充分度。
+  final double spreadEntropy;
+
+  int get outTotalCount => outBackCount + outLeftCount + outRightCount;
+  int get totalCount => inCourtCount + outTotalCount;
+
+  double get frontRatio => gridRatios[0] + gridRatios[1] + gridRatios[2];
+  double get midRatio => gridRatios[3] + gridRatios[4] + gridRatios[5];
+  double get backRatio => gridRatios[6] + gridRatios[7] + gridRatios[8];
+
+  double get leftRatio => gridRatios[0] + gridRatios[3] + gridRatios[6];
+  double get centerRatio => gridRatios[1] + gridRatios[4] + gridRatios[7];
+  double get rightRatio => gridRatios[2] + gridRatios[5] + gridRatios[8];
+
+  int countAt(int row, int col) => gridCounts[row * 3 + col];
+  double ratioAt(int row, int col) => gridRatios[row * 3 + col];
+
+  /// 根据一组落点实时计算九宫格占比、出界归因与归一化分散度熵。
+  factory LandingZoneStats.fromLandings(Iterable<LandingPoint> points) {
+    final counts = List<int>.filled(9, 0);
+    var inCount = 0;
+    var outBack = 0;
+    var outLeft = 0;
+    var outRight = 0;
+
+    const w = CourtConstants.courtWidth;
+    const l = CourtConstants.courtLength;
+    const netY = CourtConstants.netY;
+
+    for (final lp in points) {
+      final p = lp.courtPosition;
+      if (!lp.inDoublesCourt) {
+        if (p.y < 0.0 || p.y > l) {
+          outBack++;
+        } else if (p.x < 0.0) {
+          outLeft++;
+        } else {
+          outRight++;
+        }
+        continue;
+      }
+
+      inCount++;
+      final depthFromNet = (p.y - netY).abs();
+      final row = depthFromNet < 2.20
+          ? 0
+          : (depthFromNet < 4.60 ? 1 : 2);
+      final col = p.x < w / 3.0 ? 0 : (p.x <= w * 2.0 / 3.0 ? 1 : 2);
+      counts[row * 3 + col]++;
+    }
+
+    final ratios = List<double>.generate(
+      9,
+      (i) => inCount > 0 ? counts[i] / inCount : 0.0,
+      growable: false,
+    );
+
+    var entropy = 0.0;
+    if (inCount > 0) {
+      for (final r in ratios) {
+        if (r > 1e-9) {
+          entropy -= r * math.log(r);
+        }
+      }
+      entropy = (entropy / math.log(9.0)).clamp(0.0, 1.0);
+    }
+
+    return LandingZoneStats(
+      gridCounts: List<int>.unmodifiable(counts),
+      gridRatios: List<double>.unmodifiable(ratios),
+      inCourtCount: inCount,
+      outBackCount: outBack,
+      outLeftCount: outLeft,
+      outRightCount: outRight,
+      spreadEntropy: double.parse(entropy.toStringAsFixed(3)),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'grid_counts': gridCounts,
+        'grid_ratios': gridRatios
+            .map((r) => double.parse(r.toStringAsFixed(4)))
+            .toList(),
+        'in_court_count': inCourtCount,
+        'out_back_count': outBackCount,
+        'out_left_count': outLeftCount,
+        'out_right_count': outRightCount,
+        'spread_entropy': spreadEntropy,
+      };
+}
+
+/// v1.0.3 单方球员综合技战术效率与球种统计指标。
+class PlayerTacticalMetrics {
+  const PlayerTacticalMetrics({
+    required this.side,
+    this.shotCount = 0,
+    this.avgPathDistancePerShot = 0.0,
+    this.avgReactDisplacementPerShot = 0.0,
+    this.maxSingleShotDistance = 0.0,
+    this.displacementLeverage = 0.0,
+    this.stepDirectness = 0.0,
+    this.arrivalQuality = 0.0,
+    this.efficiencyScore = 0.0,
+    this.shotTypeCounts = const {},
+    this.serveZoneCounts = const {},
+    this.straightCount = 0,
+    this.crossCourtCount = 0,
+    this.attackLandingZones = LandingZoneStats.empty,
+  });
+
+  final PlayerSide side;
+  final int shotCount;
+
+  /// 平均每拍真实累计跑动距离（米/拍）。
+  final double avgPathDistancePerShot;
+
+  /// 平均每拍接球直线净位移（米/拍）。
+  final double avgReactDisplacementPerShot;
+
+  /// 单拍最大跑动距离（米）。
+  final double maxSingleShotDistance;
+
+  /// 调动杠杆比（我跑 1m 迫使对手跑多少米）。
+  final double displacementLeverage;
+
+  /// 步法直达率 [0, 1]（赴球净位移 / 实际路径）。
+  final double stepDirectness;
+
+  /// 到位击球综合质量 [0, 1]（到位稳态 + 落点压迫度）。
+  final double arrivalQuality;
+
+  /// 综合移动击球效率分 [0, 100]。
+  final double efficiencyScore;
+
+  /// 8 类球种计数。
+  final Map<ShotType, int> shotTypeCounts;
+
+  /// 发球 1~5 号区计数（key: 1..5）。
+  final Map<int, int> serveZoneCounts;
+
+  final int straightCount;
+  final int crossCourtCount;
+
+  /// 该球员打向对方半场的九宫格落点占比。
+  final LandingZoneStats attackLandingZones;
+
+  int get totalClassifiedShots =>
+      shotTypeCounts.values.fold(0, (a, b) => a + b);
+
+  int get totalServes =>
+      (shotTypeCounts[ShotType.serveShort] ?? 0) +
+      (shotTypeCounts[ShotType.serveDeep] ?? 0);
+
+  double get crossCourtRatio {
+    final total = straightCount + crossCourtCount;
+    return total > 0 ? crossCourtCount / total : 0.0;
+  }
+
+  static PlayerTacticalMetrics emptyFor(PlayerSide side) =>
+      PlayerTacticalMetrics(side: side);
+
+  Map<String, dynamic> toJson() => {
+        'side': side.id,
+        'shot_count': shotCount,
+        'avg_path_distance_per_shot_m':
+            double.parse(avgPathDistancePerShot.toStringAsFixed(2)),
+        'avg_react_displacement_per_shot_m':
+            double.parse(avgReactDisplacementPerShot.toStringAsFixed(2)),
+        'max_single_shot_distance_m':
+            double.parse(maxSingleShotDistance.toStringAsFixed(2)),
+        'displacement_leverage':
+            double.parse(displacementLeverage.toStringAsFixed(2)),
+        'step_directness': double.parse(stepDirectness.toStringAsFixed(3)),
+        'arrival_quality': double.parse(arrivalQuality.toStringAsFixed(3)),
+        'efficiency_score': double.parse(efficiencyScore.toStringAsFixed(1)),
+        'shot_type_counts': {
+          for (final e in shotTypeCounts.entries) e.key.id: e.value,
+        },
+        'serve_zone_counts': {
+          for (final e in serveZoneCounts.entries) 'zone_${e.key}': e.value,
+        },
+        'straight_count': straightCount,
+        'cross_court_count': crossCourtCount,
+        'attack_landing_zones': attackLandingZones.toJson(),
+      };
+}
+
+/// 整场或单回合的击球、落点、移动效率与球种综合统计结果（驱动 v1.0.2 + v1.0.3 全部技战术图表）。
 class ShotAnalyticsSummary {
   const ShotAnalyticsSummary({
     this.hitEvents = const [],
     this.landingPoints = const [],
     this.trajectories = const [],
+    this.movementSamples = const [],
+    this.upperHalfLandingZones = LandingZoneStats.empty,
+    this.lowerHalfLandingZones = LandingZoneStats.empty,
+    this.overallLandingZones = LandingZoneStats.empty,
+    this.upperMetrics = const PlayerTacticalMetrics(side: PlayerSide.upper),
+    this.lowerMetrics = const PlayerTacticalMetrics(side: PlayerSide.lower),
   });
 
   final List<HitEvent> hitEvents;
   final List<LandingPoint> landingPoints;
   final List<ShuttleTrajectorySegment> trajectories;
+  final List<ShotMovementSample> movementSamples;
+
+  /// 落入上半场（y < 6.7m）的九宫格占比统计。
+  final LandingZoneStats upperHalfLandingZones;
+
+  /// 落入下半场（y >= 6.7m）的九宫格占比统计。
+  final LandingZoneStats lowerHalfLandingZones;
+
+  /// 全场合并九宫格占比统计。
+  final LandingZoneStats overallLandingZones;
+
+  /// 上半场球员的移动距离、效率、球种与进攻落点统计。
+  final PlayerTacticalMetrics upperMetrics;
+
+  /// 下半场球员的移动距离、效率、球种与进攻落点统计。
+  final PlayerTacticalMetrics lowerMetrics;
 
   static const empty = ShotAnalyticsSummary();
+
+  /// 从明细列表统一聚合出全部 v1.0.3 指标（供分析管线与按回合筛选复用）。
+  factory ShotAnalyticsSummary.fromParts({
+    required List<HitEvent> hitEvents,
+    required List<LandingPoint> landingPoints,
+    required List<ShuttleTrajectorySegment> trajectories,
+    required List<ShotMovementSample> movementSamples,
+  }) {
+    final upperHalfLandings =
+        landingPoints.where((e) => e.targetHalf == PlayerSide.upper);
+    final lowerHalfLandings =
+        landingPoints.where((e) => e.targetHalf == PlayerSide.lower);
+
+    return ShotAnalyticsSummary(
+      hitEvents: List<HitEvent>.unmodifiable(hitEvents),
+      landingPoints: List<LandingPoint>.unmodifiable(landingPoints),
+      trajectories: List<ShuttleTrajectorySegment>.unmodifiable(trajectories),
+      movementSamples: List<ShotMovementSample>.unmodifiable(movementSamples),
+      upperHalfLandingZones: LandingZoneStats.fromLandings(upperHalfLandings),
+      lowerHalfLandingZones: LandingZoneStats.fromLandings(lowerHalfLandings),
+      overallLandingZones: LandingZoneStats.fromLandings(landingPoints),
+      upperMetrics: _aggregatePlayerMetrics(
+        side: PlayerSide.upper,
+        movementSamples: movementSamples,
+        trajectories: trajectories,
+        landingPoints: landingPoints,
+      ),
+      lowerMetrics: _aggregatePlayerMetrics(
+        side: PlayerSide.lower,
+        movementSamples: movementSamples,
+        trajectories: trajectories,
+        landingPoints: landingPoints,
+      ),
+    );
+  }
+
+  static PlayerTacticalMetrics _aggregatePlayerMetrics({
+    required PlayerSide side,
+    required List<ShotMovementSample> movementSamples,
+    required List<ShuttleTrajectorySegment> trajectories,
+    required List<LandingPoint> landingPoints,
+  }) {
+    final mySamples =
+        movementSamples.where((s) => s.hitter == side).toList(growable: false);
+    final myTrajs =
+        trajectories.where((t) => t.hitter == side).toList(growable: false);
+    final myAttackLandings = landingPoints.where(
+      (lp) => lp.fromHitter == side || (lp.fromHitter == null && lp.targetHalf == side.opposite),
+    );
+
+    final shotCounts = <ShotType, int>{};
+    final serveZones = <int, int>{};
+    var straight = 0;
+    var cross = 0;
+    for (final t in myTrajs) {
+      if (t.shotType != null) {
+        shotCounts[t.shotType!] = (shotCounts[t.shotType!] ?? 0) + 1;
+      }
+      if (t.serveZone != null && t.serveZone! >= 1 && t.serveZone! <= 5) {
+        serveZones[t.serveZone!] = (serveZones[t.serveZone!] ?? 0) + 1;
+      }
+      if (t.isCrossCourt) {
+        cross++;
+      } else {
+        straight++;
+      }
+    }
+
+    if (mySamples.isEmpty) {
+      return PlayerTacticalMetrics(
+        side: side,
+        shotCount: myTrajs.length,
+        shotTypeCounts: Map<ShotType, int>.unmodifiable(shotCounts),
+        serveZoneCounts: Map<int, int>.unmodifiable(serveZones),
+        straightCount: straight,
+        crossCourtCount: cross,
+        attackLandingZones: LandingZoneStats.fromLandings(myAttackLandings),
+      );
+    }
+
+    var sumSelfPath = 0.0;
+    var sumReactDisp = 0.0;
+    var reactCount = 0;
+    var maxDist = 0.0;
+    var sumLeverageSelf = 0.0;
+    var sumLeverageOpp = 0.0;
+    var sumDirectness = 0.0;
+    var directnessCount = 0;
+    var sumQuality = 0.0;
+
+    for (final s in mySamples) {
+      sumSelfPath += s.selfPathDistanceM;
+      if (s.selfPathDistanceM > maxDist) maxDist = s.selfPathDistanceM;
+
+      if (s.reactPathDistanceM > 0.05) {
+        sumReactDisp += s.reactDisplacementM;
+        reactCount++;
+        final dir =
+            (s.reactDisplacementM / math.max(s.reactPathDistanceM, s.reactDisplacementM))
+                .clamp(0.0, 1.0);
+        sumDirectness += dir;
+        directnessCount++;
+      }
+
+      if (s.forcedOpponentDistanceM > 0.0) {
+        sumLeverageOpp += s.forcedOpponentDistanceM;
+        sumLeverageSelf += math.max(0.25, s.selfPathDistanceM);
+      }
+
+      final balance = math.exp(-s.arrivalSpeedMps / 3.5).clamp(0.0, 1.0);
+      sumQuality += (balance * 0.55 + s.placementQuality * 0.45);
+    }
+
+    final n = mySamples.length;
+    final avgPath = sumSelfPath / n;
+    final avgReact = reactCount > 0 ? sumReactDisp / reactCount : avgPath;
+    final leverage = sumLeverageSelf > 0.05
+        ? (sumLeverageOpp / sumLeverageSelf).clamp(0.0, 4.0)
+        : 1.0;
+    final directness =
+        directnessCount > 0 ? (sumDirectness / directnessCount) : 0.75;
+    final quality = (sumQuality / n).clamp(0.0, 1.0);
+
+    // 调动杠杆比平滑映射至 [0, 1]（leverage=1.0 对应 0.5，2.0 约 0.88，0.5 约 0.25）
+    final normLeverage = (leverage / (leverage + 1.0)).clamp(0.0, 1.0);
+    final score =
+        (100.0 * (0.45 * normLeverage + 0.30 * directness + 0.25 * quality))
+            .clamp(0.0, 100.0);
+
+    return PlayerTacticalMetrics(
+      side: side,
+      shotCount: n,
+      avgPathDistancePerShot: avgPath,
+      avgReactDisplacementPerShot: avgReact,
+      maxSingleShotDistance: maxDist,
+      displacementLeverage: leverage,
+      stepDirectness: directness,
+      arrivalQuality: quality,
+      efficiencyScore: score,
+      shotTypeCounts: Map<ShotType, int>.unmodifiable(shotCounts),
+      serveZoneCounts: Map<int, int>.unmodifiable(serveZones),
+      straightCount: straight,
+      crossCourtCount: cross,
+      attackLandingZones: LandingZoneStats.fromLandings(myAttackLandings),
+    );
+  }
 
   int get totalHits => hitEvents.length;
   int get upperHitCount =>
@@ -215,16 +680,19 @@ class ShotAnalyticsSummary {
     return (front: front / n, mid: mid / n, back: back / n);
   }
 
-  /// 按回合编号筛选统计视图（`rallyId == null` 返回整场）。
+  /// 按回合编号筛选统计视图（`rallyId == null` 返回整场；同步重算全部 v1.0.3 指标）。
   ShotAnalyticsSummary filterByRally(int? rallyId) {
     if (rallyId == null) return this;
-    return ShotAnalyticsSummary(
+    return ShotAnalyticsSummary.fromParts(
       hitEvents:
           hitEvents.where((e) => e.rallyId == rallyId).toList(growable: false),
       landingPoints: landingPoints
           .where((e) => e.rallyId == rallyId)
           .toList(growable: false),
       trajectories: trajectories
+          .where((e) => e.rallyId == rallyId)
+          .toList(growable: false),
+      movementSamples: movementSamples
           .where((e) => e.rallyId == rallyId)
           .toList(growable: false),
     );
@@ -239,6 +707,16 @@ class ShotAnalyticsSummary {
           'terminal_landings': terminalLandingCount,
           'in_court_landings': inCourtLandingCount,
           'out_court_landings': outCourtLandingCount,
+          'overall_spread_entropy': overallLandingZones.spreadEntropy,
+        },
+        'landing_zones': {
+          'overall': overallLandingZones.toJson(),
+          'upper_half': upperHalfLandingZones.toJson(),
+          'lower_half': lowerHalfLandingZones.toJson(),
+        },
+        'tactical_metrics': {
+          'upper': upperMetrics.toJson(),
+          'lower': lowerMetrics.toJson(),
         },
         'hit_events': hitEvents.map((e) => e.toJson()).toList(),
         'landing_points': landingPoints.map((e) => e.toJson()).toList(),

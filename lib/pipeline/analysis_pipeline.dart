@@ -436,6 +436,7 @@ class AnalysisPipeline {
       String? heatmapPath;
       String? scatterPath;
       String? shuttleLandingPath;
+      String? landingZonesPath;
       String? hitPointsPath;
       String? playerHitPositionsPath;
       if (config.generatePositionCharts && records.isNotEmpty) {
@@ -466,6 +467,12 @@ class AnalysisPipeline {
           'tactical',
           'shuttle_landing_trajectory.png',
         );
+        landingZonesPath = p.join(
+          outputDir,
+          'position_visualizations',
+          'tactical',
+          'landing_zone_grid.png',
+        );
         hitPointsPath = p.join(
           outputDir,
           'position_visualizations',
@@ -491,6 +498,10 @@ class AnalysisPipeline {
         );
         await ChartPngExporter.exportShuttleLandingPng(
           outputPath: shuttleLandingPath,
+          analytics: shotAnalytics,
+        );
+        await ChartPngExporter.exportLandingZonesPng(
+          outputPath: landingZonesPath,
           analytics: shotAnalytics,
         );
         await ChartPngExporter.exportHitPointsPng(
@@ -522,6 +533,7 @@ class AnalysisPipeline {
         heatmapPath: heatmapPath,
         scatterPath: scatterPath,
         shuttleLandingPath: shuttleLandingPath,
+        landingZonesPath: landingZonesPath,
         hitPointsPath: hitPointsPath,
         playerHitPositionsPath: playerHitPositionsPath,
         shotAnalyticsPath: shotAnalyticsPath,

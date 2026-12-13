@@ -40,14 +40,37 @@ class _HitCandidate {
   final double angleDeg;
 }
 
-/// v1.02 技战术击球点与羽毛球落点轨迹分析引擎：
-/// - 融合「速度方向突变 + 加速度脉冲 + 球员手腕/身体空间耦合」检测击球瞬间；
-/// - 针对单目相机高空球视差，采用击球方脚点锚定 + 单应性深度约束还原球场 2D 击球点；
-/// - 提取逐拍飞行轨迹段与末端触地/回球落点，并自动判定单/双打界内界外。
+class _ClassifiedShot {
+  const _ClassifiedShot({
+    required this.type,
+    required this.confidence,
+    required this.isCrossCourt,
+    required this.flightDurationSec,
+    required this.courtDistanceM,
+    required this.avgCourtSpeedMps,
+    required this.arcRatio,
+    this.serveZone,
+  });
+
+  final ShotType type;
+  final double confidence;
+  final bool isCrossCourt;
+  final double flightDurationSec;
+  final double courtDistanceM;
+  final double avgCourtSpeedMps;
+  final double arcRatio;
+  final int? serveZone;
+}
+
+/// v1.03 技战术击球点、落点九宫格、移动效率与球种分类分析引擎：
+/// - 透视尺度归一化球员耦合 + 宏观出球飞行方向联合判方，消除单目高空球偏向「上场」的系统误差；
+/// - 强化抛物线自然弧顶过滤 + 羽毛球严格交替击球去重，保证每回合双方拍数物理对称；
+/// - 8 类球种软打分分类（发小球 1/2/3 号区、发后场 4/5 号区、高远、吊、杀、平抽挡、挑、网前）+ 直线/斜线判定；
+/// - 逐拍路径距离积分、接球净位移、调动杠杆比、步法直达率与综合效率评分（0–100）。
 class ShotAnalyticsEngine {
   ShotAnalyticsEngine._();
 
-  /// 从逐帧检测记录与球场单应性映射计算完整击球与落点统计。
+  /// 从逐帧检测记录与球场单应性映射计算完整击球、落点九宫格、移动效率与球种统计。
   static ShotAnalyticsSummary analyze({
     required List<DetectionRecord> records,
     required CourtMapper courtMapper,
@@ -58,7 +81,6 @@ class ShotAnalyticsEngine {
     final safeFps = fps > 0 ? fps : 30.0;
     final courtPixelHeight = _estimateCourtPixelHeight(courtMapper);
 
-    // 1. 按回合或大时间断层切分为连续轨迹段，并在段内插值极短丢球间隙（<= 3 帧记录）
     final segments = _extractContinuousBallSegments(
       records,
       safeFps: safeFps,
@@ -69,11 +91,23 @@ class ShotAnalyticsEngine {
     final allHits = <HitEvent>[];
     final allLandings = <LandingPoint>[];
     final allTrajectories = <ShuttleTrajectorySegment>[];
+    final allMovementSamples = <ShotMovementSample>[];
+
+    // 追踪已记录首拍发球的回合编号，避免同回合内 YOLO 断轨重连被重复计为发球
+    final servedRallyIds = <int>{};
+    double? lastSegmentEndTimeSec;
 
     for (final seg in segments) {
       if (seg.length < 3) continue;
 
-      final hitsInSeg = _detectHitsInSegment(
+      final segRallyId = seg.first.rallyId;
+      final isNewRallyWindow = segRallyId != null
+          ? !servedRallyIds.contains(segRallyId)
+          : (lastSegmentEndTimeSec == null ||
+              seg.first.timeSec - lastSegmentEndTimeSec >= 1.8);
+      lastSegmentEndTimeSec = seg.last.timeSec;
+
+      final rawHitsInSeg = _detectHitsInSegment(
         seg: seg,
         records: records,
         courtMapper: courtMapper,
@@ -81,8 +115,13 @@ class ShotAnalyticsEngine {
         minHitIntervalSec: minHitIntervalSec,
       );
 
+      // 强制羽毛球「上下场交替击球」去重，消除同侧连续误检（如 upper -> upper -> upper）
+      final hitsInSeg = _enforceAlternatingHits(rawHitsInSeg, seg);
+
       final hitSampleIndices = <int>[];
       final hitEventsInSeg = <HitEvent>[];
+      final isServeFlags = <bool>[];
+
       for (final cand in hitsInSeg) {
         final sample = seg[cand.sampleIdx];
         final upperCourt =
@@ -98,7 +137,8 @@ class ShotAnalyticsEngine {
           hitterCourt: hitterCourt,
         );
 
-        final evt = HitEvent(
+        hitSampleIndices.add(cand.sampleIdx);
+        hitEventsInSeg.add(HitEvent(
           frame: sample.frame,
           timeSec: sample.timeSec,
           rallyId: sample.rallyId,
@@ -110,52 +150,161 @@ class ShotAnalyticsEngine {
           outboundSpeedPxPerSec: cand.outboundSpeed,
           directionChangeDeg: cand.angleDeg,
           confidence: cand.score.clamp(0.0, 1.0),
-        );
-        hitSampleIndices.add(cand.sampleIdx);
-        hitEventsInSeg.add(evt);
-        allHits.add(evt);
+        ));
+        isServeFlags.add(false);
       }
 
-      // 2. 构建逐拍飞行轨迹段 + 中途回球落区 + 回合末端触地落点
+      // 回合起手发球识别：仅在真正新回合的首段检查 seg[0] -> 首个击球拐点
+      if (isNewRallyWindow &&
+          hitEventsInSeg.isNotEmpty &&
+          hitSampleIndices.first >= 3) {
+        final firstHit = hitEventsInSeg.first;
+        final s0 = seg.first;
+        final dt0 = seg[hitSampleIndices.first].timeSec - s0.timeSec;
+        // 发球方必然与第一拍接发球方（firstHit.hitter）互为对手
+        final serverSide = firstHit.hitter.opposite;
+        final upper0 = _nearestPlayerCourt(records, s0.recordIdx, PlayerSide.upper);
+        final lower0 = _nearestPlayerCourt(records, s0.recordIdx, PlayerSide.lower);
+        final serverCourt = serverSide == PlayerSide.upper ? upper0 : lower0;
+        final serveOrigin = _projectHitToCourt(
+          ballImage: s0.image,
+          courtMapper: courtMapper,
+          hitterCourt: serverCourt,
+        );
+        final crossesNet =
+            serveOrigin.distanceTo(firstHit.hitCourtPosition) >= 2.6;
+
+        if (dt0 >= 0.20 && crossesNet) {
+          final serveEvt = HitEvent(
+            frame: s0.frame,
+            timeSec: s0.timeSec,
+            rallyId: s0.rallyId ?? firstHit.rallyId,
+            hitter: serverSide,
+            ballImage: s0.image,
+            hitCourtPosition: serveOrigin,
+            upperPlayerCourt: upper0,
+            lowerPlayerCourt: lower0,
+            outboundSpeedPxPerSec: _segmentInitialSpeedPxPerSec(seg, 0),
+            directionChangeDeg: 0.0,
+            confidence: 0.85,
+          );
+          hitSampleIndices.insert(0, 0);
+          hitEventsInSeg.insert(0, serveEvt);
+          isServeFlags.insert(0, true);
+          if (segRallyId != null) servedRallyIds.add(segRallyId);
+        }
+      } else if (isNewRallyWindow && hitEventsInSeg.isNotEmpty) {
+        isServeFlags[0] = true;
+        if (segRallyId != null) servedRallyIds.add(segRallyId);
+      }
+
+      allHits.addAll(hitEventsInSeg);
+
+      // 无显式拐点段：仅当该片段真实跨网飞行时才计入轨迹与落点，并严格按飞行方向推断击球方
       if (hitEventsInSeg.isEmpty) {
-        // 未检测到显式击球拐点时，仍可将整段飞行的投影轨迹与末端落点纳入统计
         final terminalSample = _findTerminalLandingSample(seg, startIdx: 0);
+        final termIdx = seg.indexOf(terminalSample);
+        if (termIdx < 3) continue;
+
+        final flightDy = terminalSample.image.y - seg.first.image.y;
+        final rawStartCourt = _clampOutlierCourt(
+          courtMapper.imageToCourt(seg.first.image, roundTo2Decimals: true),
+        );
         final landCourt = _clampOutlierCourt(
           courtMapper.imageToCourt(terminalSample.image, roundTo2Decimals: true),
         );
+
+        // 过滤非跨网的空中短噪点残段（防止 YOLO 丢球重连产生大量假上场球）
+        final spansEnoughImageY = flightDy.abs() >= courtPixelHeight * 0.18;
+        final crossesCourtNet =
+            (rawStartCourt.y - CourtConstants.netY) *
+                    (landCourt.y - CourtConstants.netY) <
+                0;
+        if (!spansEnoughImageY && !crossesCourtNet) {
+          continue;
+        }
+
+        // 依据飞行方向推断击球方（向画面下方/下半场飞 = 上场击出；向画面上方/上半场飞 = 下场击出）
+        final inferredHitter =
+            flightDy >= 0 ? PlayerSide.upper : PlayerSide.lower;
+        final upper0 = _nearestPlayerCourt(records, seg.first.recordIdx, PlayerSide.upper);
+        final lower0 = _nearestPlayerCourt(records, seg.first.recordIdx, PlayerSide.lower);
+        final startCourt = _projectHitToCourt(
+          ballImage: seg.first.image,
+          courtMapper: courtMapper,
+          hitterCourt: inferredHitter == PlayerSide.upper ? upper0 : lower0,
+        );
+
+        final cls = _classifySegmentShot(
+          seg: seg,
+          startIdx: 0,
+          endIdx: termIdx,
+          startCourt: startCourt,
+          endCourt: landCourt,
+          hitter: inferredHitter,
+          courtPixelHeight: courtPixelHeight,
+          isFirstShotInRally: isNewRallyWindow,
+        );
+        if (isNewRallyWindow && segRallyId != null) {
+          servedRallyIds.add(segRallyId);
+        }
+
         final trajPts = _buildCourtArc(
           seg: seg,
           startIdx: 0,
-          endIdx: seg.indexOf(terminalSample),
+          endIdx: termIdx,
           courtMapper: courtMapper,
-          startAnchor: _clampOutlierCourt(
-            courtMapper.imageToCourt(seg.first.image, roundTo2Decimals: true),
-          ),
+          startAnchor: startCourt,
           endAnchor: landCourt,
         );
         allTrajectories.add(ShuttleTrajectorySegment(
           rallyId: terminalSample.rallyId,
           startFrame: seg.first.frame,
           endFrame: terminalSample.frame,
+          hitter: inferredHitter,
           courtPoints: trajPts,
           landingPoint: landCourt,
           isTerminal: true,
+          shotType: cls.type,
+          serveZone: cls.serveZone,
+          isCrossCourt: cls.isCrossCourt,
+          flightDurationSec: cls.flightDurationSec,
+          courtDistanceM: cls.courtDistanceM,
+          avgCourtSpeedMps: cls.avgCourtSpeedMps,
+          arcRatio: cls.arcRatio,
+          shotConfidence: cls.confidence,
         ));
         allLandings.add(_makeLandingPoint(
           sample: terminalSample,
           courtPos: landCourt,
-          fromHitter: null,
+          fromHitter: inferredHitter,
           isTerminal: true,
         ));
         continue;
       }
 
-      // 连续两拍之间：hit[k] -> hit[k+1]
+      // 记录每拍落点质量（供后续移动效率计算关联）
+      final placementQualityByHitIdx =
+          List<double>.filled(hitEventsInSeg.length, 0.55);
+
+      // 连续两拍之间：严格要求 curHit.hitter != nextHit.hitter 才计为有效球种与落区
       for (var k = 0; k < hitEventsInSeg.length - 1; k++) {
         final sIdx = hitSampleIndices[k];
         final eIdx = hitSampleIndices[k + 1];
         final curHit = hitEventsInSeg[k];
         final nextHit = hitEventsInSeg[k + 1];
+        if (nextHit.hitter == curHit.hitter) continue;
+
+        final cls = _classifySegmentShot(
+          seg: seg,
+          startIdx: sIdx,
+          endIdx: eIdx,
+          startCourt: curHit.hitCourtPosition,
+          endCourt: nextHit.hitCourtPosition,
+          hitter: curHit.hitter,
+          courtPixelHeight: courtPixelHeight,
+          isFirstShotInRally: isServeFlags[k],
+        );
 
         final arcPoints = _buildCourtArc(
           seg: seg,
@@ -173,20 +322,27 @@ class ShotAnalyticsEngine {
           courtPoints: arcPoints,
           landingPoint: nextHit.hitCourtPosition,
           isTerminal: false,
+          shotType: cls.type,
+          serveZone: cls.serveZone,
+          isCrossCourt: cls.isCrossCourt,
+          flightDurationSec: cls.flightDurationSec,
+          courtDistanceM: cls.courtDistanceM,
+          avgCourtSpeedMps: cls.avgCourtSpeedMps,
+          arcRatio: cls.arcRatio,
+          shotConfidence: cls.confidence,
         ));
 
-        // 仅当球飞向对方半场时记录有效回球落区
-        if (nextHit.hitter != curHit.hitter) {
-          allLandings.add(_makeLandingPoint(
-            sample: seg[eIdx],
-            courtPos: nextHit.hitCourtPosition,
-            fromHitter: curHit.hitter,
-            isTerminal: false,
-          ));
-        }
+        final lp = _makeLandingPoint(
+          sample: seg[eIdx],
+          courtPos: nextHit.hitCourtPosition,
+          fromHitter: curHit.hitter,
+          isTerminal: false,
+        );
+        allLandings.add(lp);
+        placementQualityByHitIdx[k] = _computePlacementQuality(lp);
       }
 
-      // 最后一拍之后到轨迹结束 -> 回合末端落点（触地时 z≈0，单应性无高空视差）
+      // 最后一拍之后到轨迹结束 -> 回合末端落点（仅当球确实朝对手方向飞出 >= 2.2m 时计入终结拍）
       final lastIdx = hitSampleIndices.last;
       final lastHit = hitEventsInSeg.last;
       if (seg.length - 1 - lastIdx >= 2) {
@@ -196,40 +352,517 @@ class ShotAnalyticsEngine {
         final landCourt = _clampOutlierCourt(
           courtMapper.imageToCourt(terminalSample.image, roundTo2Decimals: true),
         );
-        final arcPoints = _buildCourtArc(
-          seg: seg,
-          startIdx: lastIdx,
-          endIdx: termIdx,
-          courtMapper: courtMapper,
-          startAnchor: lastHit.hitCourtPosition,
-          endAnchor: landCourt,
-        );
-        allTrajectories.add(ShuttleTrajectorySegment(
-          rallyId: lastHit.rallyId ?? terminalSample.rallyId,
-          startFrame: lastHit.frame,
-          endFrame: terminalSample.frame,
-          hitter: lastHit.hitter,
-          courtPoints: arcPoints,
-          landingPoint: landCourt,
-          isTerminal: true,
-        ));
-        allLandings.add(_makeLandingPoint(
-          sample: terminalSample,
-          courtPos: landCourt,
-          fromHitter: lastHit.hitter,
-          isTerminal: true,
-        ));
+        final flightDistM = lastHit.hitCourtPosition.distanceTo(landCourt);
+        if (flightDistM >= 2.0) {
+          final cls = _classifySegmentShot(
+            seg: seg,
+            startIdx: lastIdx,
+            endIdx: termIdx,
+            startCourt: lastHit.hitCourtPosition,
+            endCourt: landCourt,
+            hitter: lastHit.hitter,
+            courtPixelHeight: courtPixelHeight,
+            isFirstShotInRally: isServeFlags.last,
+          );
+          final arcPoints = _buildCourtArc(
+            seg: seg,
+            startIdx: lastIdx,
+            endIdx: termIdx,
+            courtMapper: courtMapper,
+            startAnchor: lastHit.hitCourtPosition,
+            endAnchor: landCourt,
+          );
+          allTrajectories.add(ShuttleTrajectorySegment(
+            rallyId: lastHit.rallyId ?? terminalSample.rallyId,
+            startFrame: lastHit.frame,
+            endFrame: terminalSample.frame,
+            hitter: lastHit.hitter,
+            courtPoints: arcPoints,
+            landingPoint: landCourt,
+            isTerminal: true,
+            shotType: cls.type,
+            serveZone: cls.serveZone,
+            isCrossCourt: cls.isCrossCourt,
+            flightDurationSec: cls.flightDurationSec,
+            courtDistanceM: cls.courtDistanceM,
+            avgCourtSpeedMps: cls.avgCourtSpeedMps,
+            arcRatio: cls.arcRatio,
+            shotConfidence: cls.confidence,
+          ));
+          final lp = _makeLandingPoint(
+            sample: terminalSample,
+            courtPos: landCourt,
+            fromHitter: lastHit.hitter,
+            isTerminal: true,
+          );
+          allLandings.add(lp);
+          placementQualityByHitIdx[hitEventsInSeg.length - 1] =
+              _computePlacementQuality(lp);
+        }
       }
+
+      // 3. 计算该连续回合内每一拍的移动距离与移动击球效率采样
+      allMovementSamples.addAll(_computeMovementSamplesInSegment(
+        seg: seg,
+        records: records,
+        hitSampleIndices: hitSampleIndices,
+        hitEvents: hitEventsInSeg,
+        placementQualities: placementQualityByHitIdx,
+        safeFps: safeFps,
+      ));
     }
 
-    return ShotAnalyticsSummary(
-      hitEvents: List<HitEvent>.unmodifiable(allHits),
-      landingPoints: List<LandingPoint>.unmodifiable(allLandings),
-      trajectories: List<ShuttleTrajectorySegment>.unmodifiable(allTrajectories),
+    return ShotAnalyticsSummary.fromParts(
+      hitEvents: allHits,
+      landingPoints: allLandings,
+      trajectories: allTrajectories,
+      movementSamples: allMovementSamples,
     );
   }
 
-  /// 提取连续球轨并线性补全极短丢球间隙。
+  /// 强制同回合交替击球：消除同侧连续误检（例如空中抛物线弧顶叠加真实击球造成的 upper -> upper）。
+  static List<_HitCandidate> _enforceAlternatingHits(
+    List<_HitCandidate> sorted,
+    List<_BallSample> seg,
+  ) {
+    if (sorted.length <= 1) return sorted;
+    final result = <_HitCandidate>[sorted.first];
+    for (var i = 1; i < sorted.length; i++) {
+      final cur = sorted[i];
+      final prev = result.last;
+      if (cur.hitter != prev.hitter) {
+        result.add(cur);
+        continue;
+      }
+      // 同一半场连续出现两次击球候选 -> 物理上不可能，保留置信度更高的那一帧
+      if (cur.score > prev.score) {
+        result[result.length - 1] = cur;
+      }
+    }
+    return result;
+  }
+
+  /// v1.03 公开发球 1~5 号区判定接口（基于目标半场发球框内距网纵深与距中线横向偏移）：
+  /// - 1 号区：网前内角（T 字区）
+  /// - 2 号区：网前中路
+  /// - 3 号区：网前外角（近边线）
+  /// - 4 号区：后场外角（近边线偷袭）
+  /// - 5 号区：后场内角（近中线偷袭）
+  static int classifyServeZone(Point2D landingCourt) {
+    final depthFromNet = (landingCourt.y - CourtConstants.netY).abs();
+    final lateralFromMid = (landingCourt.x - CourtConstants.courtWidth / 2.0).abs();
+
+    if (depthFromNet < 3.60) {
+      if (lateralFromMid < 1.05) return 1;
+      if (lateralFromMid < 2.05) return 2;
+      return 3;
+    } else {
+      if (lateralFromMid < 1.50) return 5;
+      return 4;
+    }
+  }
+
+  /// v1.03 公开球种多特征软打分分类接口（同时支持离线分析与单元测试验证）。
+  static ({ShotType type, int? serveZone, bool isCrossCourt, double confidence})
+      classifyShot({
+    required Point2D startCourt,
+    required Point2D endCourt,
+    required double flightDurationSec,
+    required double arcRatio,
+    required bool isFirstShotInRally,
+    int sampleCount = 10,
+  }) {
+    const netY = CourtConstants.netY;
+    final dStart = (startCourt.y - netY).abs();
+    final dEnd = (endCourt.y - netY).abs();
+    final courtDist = startCourt.distanceTo(endCourt);
+    final dt = math.max(0.08, flightDurationSec);
+    final avgSpeed = courtDist / dt;
+    final isCross = (endCourt.x - startCourt.x).abs() >= 2.20;
+
+    if (isFirstShotInRally && dStart >= 1.5 && dStart <= 5.5) {
+      final zone = classifyServeZone(endCourt);
+      final isShort = zone <= 3;
+      return (
+        type: isShort ? ShotType.serveShort : ShotType.serveDeep,
+        serveZone: zone,
+        isCrossCourt: isCross,
+        confidence: 0.90,
+      );
+    }
+
+    final arcWeight = sampleCount >= 6 ? 1.0 : 0.45;
+
+    final scores = <ShotType, double>{
+      ShotType.smash: _scoreSmash(dStart, dEnd, avgSpeed, arcRatio, dt, arcWeight),
+      ShotType.clear: _scoreClear(dStart, dEnd, avgSpeed, arcRatio, dt, arcWeight),
+      ShotType.drop: _scoreDrop(dStart, dEnd, avgSpeed, arcRatio, dt, arcWeight),
+      ShotType.drive: _scoreDrive(dStart, dEnd, avgSpeed, arcRatio, dt, arcWeight),
+      ShotType.lift: _scoreLift(dStart, dEnd, avgSpeed, arcRatio, dt, arcWeight),
+      ShotType.netShot: _scoreNetShot(dStart, dEnd, courtDist, avgSpeed),
+    };
+
+    var bestType = ShotType.clear;
+    var bestScore = -1.0;
+    var secondScore = 0.0;
+    for (final entry in scores.entries) {
+      if (entry.value > bestScore) {
+        secondScore = bestScore;
+        bestScore = entry.value;
+        bestType = entry.key;
+      } else if (entry.value > secondScore) {
+        secondScore = entry.value;
+      }
+    }
+
+    final margin = (bestScore - math.max(0.0, secondScore)).clamp(0.0, 1.0);
+    final conf = (0.45 + bestScore * 0.35 + margin * 0.25).clamp(0.35, 0.98);
+
+    return (
+      type: bestType,
+      serveZone: null,
+      isCrossCourt: isCross,
+      confidence: conf,
+    );
+  }
+
+  static double _ramp(double val, double low, double high) {
+    if (high <= low) return val >= high ? 1.0 : 0.0;
+    return ((val - low) / (high - low)).clamp(0.0, 1.0);
+  }
+
+  static double _invRamp(double val, double low, double high) =>
+      1.0 - _ramp(val, low, high);
+
+  static double _scoreSmash(
+    double dStart,
+    double dEnd,
+    double avgSpeed,
+    double arcRatio,
+    double dt,
+    double arcW,
+  ) {
+    final sStart = _ramp(dStart, 2.5, 4.2);
+    final sEnd = _ramp(dEnd, 1.8, 3.2) * _invRamp(dEnd, 5.8, 7.2);
+    final sSpeed = _ramp(avgSpeed, 9.5, 14.5);
+    final sArc = _invRamp(arcRatio, 0.08, 0.19);
+    final sTime = _invRamp(dt, 0.45, 0.85);
+    return (sStart * 0.26 +
+            sEnd * 0.14 +
+            sSpeed * 0.34 +
+            sTime * 0.14 +
+            sArc * 0.12 * arcW) /
+        (0.88 + 0.12 * arcW);
+  }
+
+  static double _scoreClear(
+    double dStart,
+    double dEnd,
+    double avgSpeed,
+    double arcRatio,
+    double dt,
+    double arcW,
+  ) {
+    final sStart = _ramp(dStart, 2.8, 4.4);
+    final sEnd = _ramp(dEnd, 4.0, 5.3);
+    final sArc = _ramp(arcRatio, 0.11, 0.24);
+    final sTime = _ramp(dt, 0.72, 1.15);
+    final sSpeed = _invRamp(avgSpeed, 10.5, 15.0);
+    return (sStart * 0.24 +
+            sEnd * 0.30 +
+            sTime * 0.20 +
+            sSpeed * 0.08 +
+            sArc * 0.18 * arcW) /
+        (0.82 + 0.18 * arcW);
+  }
+
+  static double _scoreDrop(
+    double dStart,
+    double dEnd,
+    double avgSpeed,
+    double arcRatio,
+    double dt,
+    double arcW,
+  ) {
+    final sStart = _ramp(dStart, 2.8, 4.5);
+    final sEnd = _invRamp(dEnd, 2.1, 3.3);
+    final sSpeed = _invRamp(avgSpeed, 8.5, 13.0);
+    final sArc = _invRamp(arcRatio, 0.16, 0.30);
+    return (sStart * 0.32 + sEnd * 0.38 + sSpeed * 0.20 + sArc * 0.10 * arcW) /
+        (0.90 + 0.10 * arcW);
+  }
+
+  static double _scoreDrive(
+    double dStart,
+    double dEnd,
+    double avgSpeed,
+    double arcRatio,
+    double dt,
+    double arcW,
+  ) {
+    final sStartMid = _ramp(dStart, 1.5, 2.4) * _invRamp(dStart, 4.3, 5.6);
+    final sEnd = _ramp(dEnd, 2.0, 3.4);
+    final sSpeed = _ramp(avgSpeed, 8.8, 13.5);
+    final sArc = _invRamp(arcRatio, 0.05, 0.13);
+    final sTime = _invRamp(dt, 0.40, 0.72);
+    return (sStartMid * 0.28 +
+            sEnd * 0.16 +
+            sSpeed * 0.26 +
+            sTime * 0.14 +
+            sArc * 0.16 * arcW) /
+        (0.84 + 0.16 * arcW);
+  }
+
+  static double _scoreLift(
+    double dStart,
+    double dEnd,
+    double avgSpeed,
+    double arcRatio,
+    double dt,
+    double arcW,
+  ) {
+    final sStartFront = _invRamp(dStart, 2.1, 3.2);
+    final sEndBack = _ramp(dEnd, 3.8, 5.2);
+    final sArc = _ramp(arcRatio, 0.10, 0.22);
+    final sTime = _ramp(dt, 0.68, 1.10);
+    return (sStartFront * 0.34 +
+            sEndBack * 0.34 +
+            sTime * 0.16 +
+            sArc * 0.16 * arcW) /
+        (0.84 + 0.16 * arcW);
+  }
+
+  static double _scoreNetShot(
+    double dStart,
+    double dEnd,
+    double courtDist,
+    double avgSpeed,
+  ) {
+    final sStartFront = _invRamp(dStart, 2.0, 3.1);
+    final sEndFront = _invRamp(dEnd, 2.0, 3.1);
+    final sDist = _invRamp(courtDist, 3.5, 5.4);
+    final sSpeed = _invRamp(avgSpeed, 6.5, 10.5);
+    return sStartFront * 0.34 +
+        sEndFront * 0.34 +
+        sDist * 0.20 +
+        sSpeed * 0.12;
+  }
+
+  static _ClassifiedShot _classifySegmentShot({
+    required List<_BallSample> seg,
+    required int startIdx,
+    required int endIdx,
+    required Point2D startCourt,
+    required Point2D endCourt,
+    required PlayerSide hitter,
+    required double courtPixelHeight,
+    required bool isFirstShotInRally,
+  }) {
+    final dt = math.max(0.08, seg[endIdx].timeSec - seg[startIdx].timeSec);
+    final courtDist = startCourt.distanceTo(endCourt);
+    final avgSpeed = courtDist / dt;
+
+    final pStart = seg[startIdx].image;
+    final pEnd = seg[endIdx].image;
+    final span = math.max(1, endIdx - startIdx);
+    var maxLiftPx = 0.0;
+    for (var i = startIdx + 1; i < endIdx; i++) {
+      final t = (i - startIdx) / span;
+      final lineY = pStart.y + (pEnd.y - pStart.y) * t;
+      final lift = lineY - seg[i].image.y;
+      if (lift > maxLiftPx) maxLiftPx = lift;
+    }
+    final arcRatio =
+        (maxLiftPx / math.max(120.0, courtPixelHeight)).clamp(0.0, 1.5);
+
+    final res = classifyShot(
+      startCourt: startCourt,
+      endCourt: endCourt,
+      flightDurationSec: dt,
+      arcRatio: arcRatio,
+      isFirstShotInRally: isFirstShotInRally,
+      sampleCount: endIdx - startIdx + 1,
+    );
+
+    return _ClassifiedShot(
+      type: res.type,
+      serveZone: res.serveZone,
+      confidence: res.confidence,
+      isCrossCourt: res.isCrossCourt,
+      flightDurationSec: dt,
+      courtDistanceM: courtDist,
+      avgCourtSpeedMps: avgSpeed,
+      arcRatio: arcRatio,
+    );
+  }
+
+  static List<ShotMovementSample> _computeMovementSamplesInSegment({
+    required List<_BallSample> seg,
+    required List<DetectionRecord> records,
+    required List<int> hitSampleIndices,
+    required List<HitEvent> hitEvents,
+    required List<double> placementQualities,
+    required double safeFps,
+  }) {
+    final samples = <ShotMovementSample>[];
+    final lastHitRecordBySide = <PlayerSide, int>{};
+
+    final selfPaths = List<double>.filled(hitEvents.length, 0.0);
+    final reactDisps = List<double>.filled(hitEvents.length, 0.0);
+    final reactPaths = List<double>.filled(hitEvents.length, 0.0);
+    final arrivalSpeeds = List<double>.filled(hitEvents.length, 0.0);
+
+    for (var k = 0; k < hitEvents.length; k++) {
+      final evt = hitEvents[k];
+      final hitRecIdx = seg[hitSampleIndices[k]].recordIdx;
+      final side = evt.hitter;
+
+      final prevSameRecIdx = lastHitRecordBySide[side];
+      if (prevSameRecIdx != null && hitRecIdx > prevSameRecIdx) {
+        selfPaths[k] = _integratePlayerPathDistance(
+          records,
+          prevSameRecIdx,
+          hitRecIdx,
+          side,
+          safeFps,
+        );
+      } else if (k > 0) {
+        final prevRecIdx = seg[hitSampleIndices[k - 1]].recordIdx;
+        selfPaths[k] = _integratePlayerPathDistance(
+          records,
+          prevRecIdx,
+          hitRecIdx,
+          side,
+          safeFps,
+        );
+      }
+
+      if (k > 0 && hitEvents[k - 1].hitter != side) {
+        final oppHitRecIdx = seg[hitSampleIndices[k - 1]].recordIdx;
+        final posAtOppHit = _nearestPlayerCourt(records, oppHitRecIdx, side);
+        final posAtMyHit = _nearestPlayerCourt(records, hitRecIdx, side);
+        if (posAtOppHit != null && posAtMyHit != null) {
+          reactDisps[k] = posAtOppHit.distanceTo(posAtMyHit);
+        }
+        reactPaths[k] = _integratePlayerPathDistance(
+          records,
+          oppHitRecIdx,
+          hitRecIdx,
+          side,
+          safeFps,
+        );
+        if (selfPaths[k] < reactPaths[k]) {
+          selfPaths[k] = reactPaths[k];
+        }
+      }
+
+      arrivalSpeeds[k] =
+          _estimateInstantSpeedMps(records, hitRecIdx, side, safeFps);
+      lastHitRecordBySide[side] = hitRecIdx;
+    }
+
+    for (var k = 0; k < hitEvents.length; k++) {
+      final evt = hitEvents[k];
+      var forcedOpp = 0.0;
+      if (k + 1 < hitEvents.length && hitEvents[k + 1].hitter != evt.hitter) {
+        forcedOpp = reactPaths[k + 1] > 0.05
+            ? reactPaths[k + 1]
+            : reactDisps[k + 1];
+      }
+
+      samples.add(ShotMovementSample(
+        frame: evt.frame,
+        rallyId: evt.rallyId,
+        hitter: evt.hitter,
+        selfPathDistanceM: selfPaths[k],
+        reactDisplacementM: reactDisps[k],
+        reactPathDistanceM: reactPaths[k],
+        forcedOpponentDistanceM: forcedOpp,
+        arrivalSpeedMps: arrivalSpeeds[k],
+        placementQuality: placementQualities[k],
+      ));
+    }
+
+    return samples;
+  }
+
+  static double _integratePlayerPathDistance(
+    List<DetectionRecord> records,
+    int startRecIdx,
+    int endRecIdx,
+    PlayerSide side,
+    double safeFps,
+  ) {
+    if (endRecIdx <= startRecIdx) return 0.0;
+    final s = startRecIdx.clamp(0, records.length - 1);
+    final e = endRecIdx.clamp(0, records.length - 1);
+    Point2D? prevPt;
+    double? prevTime;
+    var total = 0.0;
+
+    for (var i = s; i <= e; i++) {
+      final rec = records[i];
+      final pt = side == PlayerSide.upper
+          ? rec.upperPlayer.court
+          : rec.lowerPlayer.court;
+      if (pt == null) continue;
+      final t = rec.timeSec ?? (rec.frame / safeFps);
+
+      if (prevPt != null && prevTime != null) {
+        final dt = math.max(1.0 / safeFps, t - prevTime);
+        final dist = prevPt.distanceTo(pt);
+        final maxPossible = CourtConstants.maxHumanSpeed * dt * 1.25;
+        if (dist >= CourtConstants.minMovementThreshold && dist <= maxPossible) {
+          total += dist;
+        }
+      }
+      prevPt = pt;
+      prevTime = t;
+    }
+    return total;
+  }
+
+  static double _estimateInstantSpeedMps(
+    List<DetectionRecord> records,
+    int centerIdx,
+    PlayerSide side,
+    double safeFps,
+  ) {
+    final rec = records[centerIdx];
+    final recordedSpeed =
+        side == PlayerSide.upper ? rec.upperPlayer.speed : rec.lowerPlayer.speed;
+    if (recordedSpeed != null && recordedSpeed > 0) {
+      return recordedSpeed.clamp(0.0, CourtConstants.maxHumanSpeed);
+    }
+    final prevIdx = math.max(0, centerIdx - 2);
+    final nextIdx = math.min(records.length - 1, centerIdx + 2);
+    final p1 = _nearestPlayerCourt(records, prevIdx, side);
+    final p2 = _nearestPlayerCourt(records, nextIdx, side);
+    if (p1 == null || p2 == null || nextIdx == prevIdx) return 0.0;
+    final t1 = records[prevIdx].timeSec ?? (records[prevIdx].frame / safeFps);
+    final t2 = records[nextIdx].timeSec ?? (records[nextIdx].frame / safeFps);
+    final dt = (t2 - t1).abs();
+    if (dt < 1e-3) return 0.0;
+    return (p1.distanceTo(p2) / dt).clamp(0.0, CourtConstants.maxHumanSpeed);
+  }
+
+  static double _computePlacementQuality(LandingPoint lp) {
+    if (!lp.inDoublesCourt) return 0.15;
+    final centerY = lp.targetHalf == PlayerSide.upper
+        ? CourtConstants.netY * 0.5
+        : CourtConstants.netY * 1.5;
+    final center = Point2D(CourtConstants.courtWidth * 0.5, centerY);
+    final distFromCenter = lp.courtPosition.distanceTo(center);
+    return (0.25 + (distFromCenter / 4.2) * 0.75).clamp(0.25, 1.0);
+  }
+
+  static double _segmentInitialSpeedPxPerSec(List<_BallSample> seg, int startIdx) {
+    if (startIdx + 2 >= seg.length) return 0.0;
+    final dt = seg[startIdx + 2].timeSec - seg[startIdx].timeSec;
+    if (dt <= 1e-4) return 0.0;
+    return seg[startIdx].image.distanceTo(seg[startIdx + 2].image) / dt;
+  }
+
   static List<List<_BallSample>> _extractContinuousBallSegments(
     List<DetectionRecord> records, {
     required double safeFps,
@@ -269,7 +902,6 @@ class ShotAnalyticsEngine {
           }
           current = <_BallSample>[sample];
         } else {
-          // 对 1..maxInterpSteps 帧的短缺口做线性插值，维持速度估计连续性
           if (recGap > 1 && recGap - 1 <= maxInterpSteps) {
             final steps = recGap;
             for (var s = 1; s < steps; s++) {
@@ -307,7 +939,7 @@ class ShotAnalyticsEngine {
     return segments;
   }
 
-  /// 在单个连续轨迹段中检测所有击球瞬间。
+  /// 在单个连续轨迹段中检测击球瞬间（透视尺度归一化距离 + 宏观出球飞行方向 + 严苛自然弧顶抑制）。
   static List<_HitCandidate> _detectHitsInSegment({
     required List<_BallSample> seg,
     required List<DetectionRecord> records,
@@ -316,10 +948,8 @@ class ShotAnalyticsEngine {
     required double minHitIntervalSec,
   }) {
     final rawCandidates = <_HitCandidate>[];
-    final proxRadius = math.max(90.0, courtPixelHeight * 0.36);
     final minSpeedPxPerSec = math.max(45.0, courtPixelHeight * 0.14);
 
-    // 根据采样间隔自适应窗口跨度（30fps 下 k=2 约 67ms，15fps 下 k=1 约 67ms）
     final avgDt = (seg.last.timeSec - seg.first.timeSec) /
         math.max(1, seg.length - 1);
     final k = avgDt < 0.045 ? 2 : 1;
@@ -342,7 +972,6 @@ class ShotAnalyticsEngine {
       final speedOut = _hypot(vxOut, vyOut);
       if (speedOut < minSpeedPxPerSec && speedIn < minSpeedPxPerSec) continue;
 
-      // 线索 A：速度方向偏转角 & 垂直反转
       var angleDeg = 0.0;
       if (speedIn > 1e-3 && speedOut > 1e-3) {
         final cosTheta = ((vxIn * vxOut + vyIn * vyOut) / (speedIn * speedOut))
@@ -352,29 +981,38 @@ class ShotAnalyticsEngine {
       final vyReversed = (vyIn > 25 && vyOut < -25) || (vyIn < -25 && vyOut > 25);
       final angleScore = ((angleDeg - 30.0) / 95.0).clamp(0.0, 1.0);
 
-      // 线索 B：速度矢量脉冲 / 加速突变
       final dv = _hypot(vxOut - vxIn, vyOut - vyIn);
       final accelScore = (dv / (courtPixelHeight * 1.4)).clamp(0.0, 1.0);
-      final speedSurge = speedOut > speedIn * 1.35 && speedOut > minSpeedPxPerSec * 1.4;
+      final speedSurge =
+          speedOut > speedIn * 1.35 && speedOut > minSpeedPxPerSec * 1.4;
 
-      // 线索 C：与上下场球员手腕/身体的空间耦合
-      final (hitter, playerDistPx) = _inferClosestPlayer(
+      // 观察击球后 0.25s 左右的宏观飞行方向（克服单帧高弧起手抖动）
+      final macroDy = _computeMacroOutboundDy(seg, i, horizonSec: 0.28);
+
+      // 透视尺度归一化距离 + 宏观出球方向联合判定击球方
+      final (hitter, normDist) = _inferHitterPerspectiveAware(
         records: records,
         recordIdx: cur.recordIdx,
         ballImage: cur.image,
+        vyOut: vyOut,
+        macroDy: macroDy,
         courtMapper: courtMapper,
+        courtPixelHeight: courtPixelHeight,
       );
-      final proxScore = playerDistPx != null
-          ? (1.0 - (playerDistPx / proxRadius)).clamp(0.0, 1.0)
+      // normDist 为相对于球员透视身高的无量纲距离（0=手腕中心，1.0=约1个身高范围外）
+      final proxScore = normDist != null
+          ? (1.0 - (normDist / 1.85)).clamp(0.0, 1.0)
           : 0.35;
 
-      // 必须满足显著运动学拐点，避免平滑飞行弧顶被误判为击球
-      // 注意：抛物线自然弧顶满足 vyIn < 0 -> vyOut > 0（上升转下落，重力加速度较小且远离球员）
+      // 严格抑制抛物线自然弧顶（上升转下坠：vyIn < 0 && vyOut > 0）：
+      // 自然重力弧顶不会出现横向反转、不会出现速度骤增，且通常高于球员球拍包络
+      final xContinuous = vxIn * vxOut >= -400.0;
       final isNaturalApex = vyIn < -15 &&
           vyOut > 15 &&
           !speedSurge &&
-          proxScore < 0.40 &&
-          dv < courtPixelHeight * 0.9;
+          xContinuous &&
+          (normDist == null || normDist > 0.72) &&
+          dv < courtPixelHeight * 1.35;
       if (isNaturalApex) continue;
 
       final kinematicPass = angleDeg >= 40.0 ||
@@ -400,7 +1038,6 @@ class ShotAnalyticsEngine {
 
     if (rawCandidates.isEmpty) return const [];
 
-    // 时间维度非极大值抑制（NMS）：同一次击球窗口内保留得分最高帧
     rawCandidates.sort((a, b) => b.score.compareTo(a.score));
     final kept = <_HitCandidate>[];
     for (final cand in rawCandidates) {
@@ -416,22 +1053,59 @@ class ShotAnalyticsEngine {
     return kept;
   }
 
-  /// 判定距离羽毛球最近的击球方（优先比对手腕，其次身体中心，最后回退球场半场）。
-  static (PlayerSide, double?) _inferClosestPlayer({
+  /// 计算击球候选点后未来 horizonSec（约 0.28s）内的宏观画面 Y 位移。
+  static double _computeMacroOutboundDy(
+    List<_BallSample> seg,
+    int idx, {
+    double horizonSec = 0.28,
+  }) {
+    final t0 = seg[idx].timeSec;
+    var targetIdx = idx;
+    for (var j = idx + 1; j < seg.length; j++) {
+      targetIdx = j;
+      if (seg[j].timeSec - t0 >= horizonSec) break;
+    }
+    return seg[targetIdx].image.y - seg[idx].image.y;
+  }
+
+  /// 透视尺度归一化 + 出球宏观方向联合判方：
+  /// 1. 依据球员所在深度行的球场透视像素宽度，分别估算上/下场球员的真实像素身高（远小近大），
+  ///    把球到球员手腕/头顶球拍区的距离归一化为「身高倍数」；
+  /// 2. 结合出球宏观方向（向上飞向远端 -> 强烈偏向 Lower；向下飞向近端 -> 强烈偏向 Upper），
+  ///    彻底避免高空球在画面上部被单边误判给上场球员。
+  static (PlayerSide, double?) _inferHitterPerspectiveAware({
     required List<DetectionRecord> records,
     required int recordIdx,
     required Point2D ballImage,
+    required double vyOut,
+    required double macroDy,
     required CourtMapper courtMapper,
+    required double courtPixelHeight,
   }) {
     final rec = _nearestRecordWithPlayers(records, recordIdx);
-    double? distToPlayer(PlayerFrameRecord player) {
+
+    // 通过球场标准宽度（6.1m）在对应半场的像素宽度，计算 1 米对应的局部像素尺度
+    final topWidthPx = courtMapper
+        .courtToImage(const Point2D(0, 1.5))
+        .distanceTo(courtMapper.courtToImage(const Point2D(CourtConstants.courtWidth, 1.5)));
+    final botWidthPx = courtMapper
+        .courtToImage(const Point2D(0, 11.5))
+        .distanceTo(courtMapper.courtToImage(const Point2D(CourtConstants.courtWidth, 11.5)));
+    // 站立持拍高度约 1.8m（脚到头顶/架拍区）
+    final upperScalePx = math.max(38.0, (topWidthPx / CourtConstants.courtWidth) * 1.8);
+    final lowerScalePx = math.max(55.0, (botWidthPx / CourtConstants.courtWidth) * 1.8);
+
+    double? normalizedDist(PlayerFrameRecord player, double bodyHeightPx) {
       final anchors = <Point2D>[];
       if (player.leftHand != null) anchors.add(player.leftHand!);
       if (player.rightHand != null) anchors.add(player.rightHand!);
       if (player.image != null) {
-        anchors.add(player.image!);
-        // 近似估算上半身躯干位置（脚点上方偏移）
-        anchors.add(Point2D(player.image!.x, player.image!.y - 55.0));
+        final foot = player.image!;
+        // 覆盖脚点、腰部、肩部与头顶上方架拍区（近景下场球员像素更高，自动按 bodyHeightPx 伸缩）
+        anchors.add(foot);
+        anchors.add(Point2D(foot.x, foot.y - bodyHeightPx * 0.55));
+        anchors.add(Point2D(foot.x, foot.y - bodyHeightPx * 0.95));
+        anchors.add(Point2D(foot.x, foot.y - bodyHeightPx * 1.30));
       }
       if (anchors.isEmpty) return null;
       var best = double.infinity;
@@ -439,27 +1113,50 @@ class ShotAnalyticsEngine {
         final d = a.distanceTo(ballImage);
         if (d < best) best = d;
       }
-      return best;
+      return best / bodyHeightPx;
     }
 
-    final dUpper = distToPlayer(rec.upperPlayer);
-    final dLower = distToPlayer(rec.lowerPlayer);
+    final dUpperNorm = normalizedDist(rec.upperPlayer, upperScalePx);
+    final dLowerNorm = normalizedDist(rec.lowerPlayer, lowerScalePx);
 
-    if (dUpper != null && dLower != null) {
-      return dUpper <= dLower
-          ? (PlayerSide.upper, dUpper)
-          : (PlayerSide.lower, dLower);
+    // 结合宏观出球方向加权（当球明确飞向下半场时倾向 upper，明确飞向上半场时倾向 lower）
+    final dirThresh = courtPixelHeight * 0.08;
+    var upperCost = dUpperNorm ?? 2.5;
+    var lowerCost = dLowerNorm ?? 2.5;
+
+    if (macroDy > dirThresh) {
+      // 球整体向下半场移动 -> 上场球员击出
+      upperCost -= 0.42;
+      lowerCost += 0.42;
+    } else if (macroDy < -dirThresh) {
+      // 球整体向上半场移动 -> 下场球员击出
+      lowerCost -= 0.42;
+      upperCost += 0.42;
+    } else if (vyOut > 60) {
+      upperCost -= 0.18;
+      lowerCost += 0.18;
+    } else if (vyOut < -60) {
+      lowerCost -= 0.18;
+      upperCost += 0.18;
     }
-    if (dUpper != null) return (PlayerSide.upper, dUpper);
-    if (dLower != null) return (PlayerSide.lower, dLower);
 
-    // 若两人都未检出姿态，依据球像素 Y 与球场中线判断半场
+    if (dUpperNorm != null || dLowerNorm != null) {
+      if (upperCost <= lowerCost) {
+        return (PlayerSide.upper, dUpperNorm);
+      }
+      return (PlayerSide.lower, dLowerNorm);
+    }
+
+    if (macroDy.abs() > dirThresh * 0.5) {
+      return macroDy > 0
+          ? (PlayerSide.upper, null)
+          : (PlayerSide.lower, null);
+    }
     return ballImage.y < courtMapper.midHeight
         ? (PlayerSide.upper, null)
         : (PlayerSide.lower, null);
   }
 
-  /// 在 ±2 帧邻域内获取指定半场球员的球场脚点坐标（兼容极速模式姿态跳帧或短暂遮挡）。
   static Point2D? _nearestPlayerCourt(
     List<DetectionRecord> records,
     int centerIdx,
@@ -510,7 +1207,6 @@ class ShotAnalyticsEngine {
     return cur;
   }
 
-  /// 单目高空视差修正：结合单应性球点与击球方脚点，避免高空杀球/高远球投影飞出底线。
   static Point2D _projectHitToCourt({
     required Point2D ballImage,
     required CourtMapper courtMapper,
@@ -521,8 +1217,6 @@ class ShotAnalyticsEngine {
       return _clampOutlierCourt(raw);
     }
 
-    // 水平方向以球单应性为主（限制在击球者左右臂展 ±1.35m 范围），
-    // 纵深方向（Y 轴受单目高度视差影响最大）以击球者脚点为强锚点柔和融合
     final blendedX =
         raw.x.clamp(hitterCourt.x - 1.35, hitterCourt.x + 1.35);
     final blendedY = (raw.y * 0.30 + hitterCourt.y * 0.70)
@@ -534,7 +1228,6 @@ class ShotAnalyticsEngine {
     );
   }
 
-  /// 在回合末段定位触地落点帧（兼容上下半场：若末 3 帧出现向下触地后反弹则取反弹拐点，否则取最终落地帧）。
   static _BallSample _findTerminalLandingSample(
     List<_BallSample> seg, {
     required int startIdx,
@@ -544,7 +1237,6 @@ class ShotAnalyticsEngine {
       final a = seg[n - 3].image.y;
       final b = seg[n - 2].image.y;
       final c = seg[n - 1].image.y;
-      // 仅在末段明显触地后反弹（先向下 y 增大，再向上 y 减小）时取触地点 n-2
       if (b > a + 3.0 && c < b - 3.0) {
         return seg[n - 2];
       }
@@ -552,7 +1244,6 @@ class ShotAnalyticsEngine {
     return seg.last;
   }
 
-  /// 构建高空视差补偿后的 2D 球场飞行弧线（首尾精准锚定在起止球场点，中间保留横向曲率）。
   static List<Point2D> _buildCourtArc({
     required List<_BallSample> seg,
     required int startIdx,
@@ -578,9 +1269,7 @@ class ShotAnalyticsEngine {
       final rawCur =
           courtMapper.imageToCourt(seg[i].image, roundTo2Decimals: false);
       final rawLinX = rawStart.x + (rawEnd.x - rawStart.x) * t;
-      // 保留横向弯曲残差（如劈吊/滑板折射），抑制单目高度导致的纵向偏移
       final lateralDelta = (rawCur.x - rawLinX).clamp(-0.9, 0.9);
-      // 端点残差自然归零（sin(pi * t) 包络）
       final env = math.sin(math.pi * t);
       final x = _round2(
         (linearX + lateralDelta * env * 0.65)

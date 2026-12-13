@@ -17,6 +17,7 @@ class AnalysisHistoryItem {
     this.heatmapPath,
     this.scatterPath,
     this.shuttleLandingPath,
+    this.landingZonesPath,
     this.hitPointsPath,
     this.playerHitPositionsPath,
     this.shotAnalyticsPath,
@@ -43,6 +44,7 @@ class AnalysisHistoryItem {
   final String? heatmapPath;
   final String? scatterPath;
   final String? shuttleLandingPath;
+  final String? landingZonesPath;
   final String? hitPointsPath;
   final String? playerHitPositionsPath;
   final String? shotAnalyticsPath;
@@ -69,6 +71,7 @@ class AnalysisHistoryItem {
         'heatmap_path': heatmapPath,
         'scatter_path': scatterPath,
         'shuttle_landing_path': shuttleLandingPath,
+        'landing_zones_path': landingZonesPath,
         'hit_points_path': hitPointsPath,
         'player_hit_positions_path': playerHitPositionsPath,
         'shot_analytics_path': shotAnalyticsPath,
@@ -97,6 +100,7 @@ class AnalysisHistoryItem {
       heatmapPath: map['heatmap_path'] as String?,
       scatterPath: map['scatter_path'] as String?,
       shuttleLandingPath: map['shuttle_landing_path'] as String?,
+      landingZonesPath: map['landing_zones_path'] as String?,
       hitPointsPath: map['hit_points_path'] as String?,
       playerHitPositionsPath: map['player_hit_positions_path'] as String?,
       shotAnalyticsPath: map['shot_analytics_path'] as String?,

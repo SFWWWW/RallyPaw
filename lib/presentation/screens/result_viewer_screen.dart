@@ -15,6 +15,7 @@ import '../widgets/court_heatmap_widget.dart';
 import '../widgets/court_overlay_painter.dart';
 import '../widgets/stats_hud_overlay.dart';
 import '../widgets/tactical_charts_widget.dart';
+import '../widgets/tactical_comparison_cards.dart';
 
 /// 结果查看页（真实 H.264 标注视频播放器 + 动态轨迹图层检查 + 热力图 + 散点图 + 分回合统计）。
 class ResultViewerScreen extends ConsumerStatefulWidget {
@@ -210,7 +211,7 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
               analytics: filteredShots,
               rallies: result.rallies,
             ),
-            _buildStatsTab(context, result),
+            _buildStatsTab(context, result, filteredShots),
           ],
         ),
       ),
@@ -588,17 +589,47 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
     );
   }
 
-  Widget _buildStatsTab(BuildContext context, dynamic result) {
+  Widget _buildStatsTab(
+    BuildContext context,
+    dynamic result,
+    ShotAnalyticsSummary shots,
+  ) {
     final s = ref.watch(appStringsProvider);
     final stats = result.finalStats as MatchMovementSnapshot;
     final rallies = result.rallies as List<RallySegmentStats>;
-    final shots = result.shotAnalytics as ShotAnalyticsSummary;
     final uZones = shots.hitZoneDistribution(PlayerSide.upper);
     final lZones = shots.hitZoneDistribution(PlayerSide.lower);
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (rallies.isNotEmpty) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: Text(s.t('all_rallies')),
+                  selected: _selectedRallyId == null,
+                  onSelected: (_) => setState(() => _selectedRallyId = null),
+                ),
+                const SizedBox(width: 8),
+                ...rallies.map(
+                  (r) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text('${s.t('rally')} ${r.rallyId}'),
+                      selected: _selectedRallyId == r.rallyId,
+                      onSelected: (_) =>
+                          setState(() => _selectedRallyId = r.rallyId),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -660,6 +691,9 @@ class _ResultViewerScreenState extends ConsumerState<ResultViewerScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        // v1.03 四大技战术对比看板（平均击球移动距离 / 移动击球效率 / 球种与发球1~5号区 / 九宫格落点占比）
+        TacticalComparisonDashboard(analytics: shots, strings: s),
         const SizedBox(height: 12),
         _PlayerSummaryCard(
           title: s.t('upper_player'),

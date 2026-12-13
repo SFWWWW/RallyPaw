@@ -374,6 +374,89 @@ class ChartPngExporter {
     return file;
   }
 
+  /// v1.03 导出高清「双半场九宫格落点占比统计图」PNG。
+  static Future<File> exportLandingZonesPng({
+    required String outputPath,
+    required ShotAnalyticsSummary analytics,
+    int width = 1200,
+    int height = 2200,
+  }) async {
+    final canvas = _createCourtCanvas(width, height);
+    final padX = (width * 0.10).round();
+    final padY = (height * 0.06).round();
+    final courtW = width - 2 * padX;
+    final courtH = height - 2 * padY;
+
+    int mx(double m) => padX + (m / CourtConstants.courtWidth * courtW).round();
+    int my(double m) =>
+        padY + (m / CourtConstants.courtLength * courtH).round();
+
+    const w = CourtConstants.courtWidth;
+    const netY = CourtConstants.netY;
+    const colBounds = [0.0, w / 3.0, w * 2.0 / 3.0, w];
+    const depthBounds = [0.0, 2.20, 4.60, 6.70];
+
+    void paintHalf(LandingZoneStats stats, bool isUpperHalf, int rBase, int gBase, int bBase) {
+      for (var row = 0; row < 3; row++) {
+        final d1 = depthBounds[row];
+        final d2 = depthBounds[row + 1];
+        final yA = isUpperHalf ? netY - d2 : netY + d1;
+        final yB = isUpperHalf ? netY - d1 : netY + d2;
+        for (var col = 0; col < 3; col++) {
+          final x1 = mx(colBounds[col]);
+          final y1 = my(yA);
+          final x2 = mx(colBounds[col + 1]);
+          final y2 = my(yB);
+          final ratio = stats.ratioAt(row, col);
+          final a = ratio > 0 ? (0.16 + ratio * 0.68).clamp(0.16, 0.82) : 0.05;
+          final r = (26 * (1 - a) + rBase * a).round().clamp(0, 255);
+          final g = (26 * (1 - a) + gBase * a).round().clamp(0, 255);
+          final b = (26 * (1 - a) + bBase * a).round().clamp(0, 255);
+          img.fillRect(
+            canvas,
+            x1: x1,
+            y1: y1,
+            x2: x2,
+            y2: y2,
+            color: img.ColorRgb8(r, g, b),
+          );
+          img.drawRect(
+            canvas,
+            x1: x1,
+            y1: y1,
+            x2: x2,
+            y2: y2,
+            color: img.ColorRgb8(90, 90, 90),
+            thickness: 2,
+          );
+          final count = stats.countAt(row, col);
+          if (count > 0) {
+            final label = '${(ratio * 100).round()}% ($count)';
+            final cx = ((x1 + x2) / 2).round() - (label.length * 7);
+            final cy = ((y1 + y2) / 2).round() - 10;
+            img.drawString(
+              canvas,
+              label,
+              font: img.arial24,
+              x: cx.clamp(x1 + 8, x2 - 8),
+              y: cy.clamp(y1 + 8, y2 - 8),
+              color: img.ColorRgb8(255, 255, 255),
+            );
+          }
+        }
+      }
+    }
+
+    paintHalf(analytics.upperHalfLandingZones, true, 99, 198, 255);
+    paintHalf(analytics.lowerHalfLandingZones, false, 255, 99, 99);
+    _drawStandardCourtLines(canvas, padX, padY, courtW, courtH);
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(img.encodePng(canvas), flush: true);
+    return file;
+  }
+
   static img.Image _createCourtCanvas(int width, int height) {
     final canvas = img.Image(width: width, height: height);
     img.fill(canvas, color: img.ColorRgb8(26, 26, 26));
