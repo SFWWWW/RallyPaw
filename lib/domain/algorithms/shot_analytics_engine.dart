@@ -3,8 +3,11 @@ import 'dart:math' as math;
 import '../../core/constants/court_constants.dart';
 import '../models/detection_record.dart';
 import '../models/point2d.dart';
+import '../models/pose_models.dart';
 import '../models/shot_analytics.dart';
 import 'court_mapper.dart';
+import 'monotrack_3d_solver.dart';
+import 'stroke_biomechanics_analyzer.dart';
 
 class _BallSample {
   const _BallSample({
@@ -53,6 +56,7 @@ class _ClassifiedShot {
     this.estimatedLaunchSpeedKmh,
     this.avgFlightSpeedKmh,
     this.speedConfidence = 0.0,
+    this.trajectory3D,
   });
 
   final ShotType type;
@@ -66,6 +70,7 @@ class _ClassifiedShot {
   final double? estimatedLaunchSpeedKmh;
   final double? avgFlightSpeedKmh;
   final double speedConfidence;
+  final Trajectory3DProfile? trajectory3D;
 }
 
 /// v1.04 技战术击球点、落点九宫格、移动效率、球种分类与气动阻力球速分析引擎：
@@ -76,16 +81,36 @@ class _ClassifiedShot {
 class ShotAnalyticsEngine {
   ShotAnalyticsEngine._();
 
-  /// 从逐帧检测记录与球场单应性映射计算完整击球、落点九宫格、移动效率与球种统计。
+  /// 从逐帧检测记录与球场单应性映射计算完整击球、落点九宫格、移动效率、球种、3D轨迹与动作生物力学统计。
   static ShotAnalyticsSummary analyze({
     required List<DetectionRecord> records,
     required CourtMapper courtMapper,
     double fps = 30.0,
     double minHitIntervalSec = 0.22,
+    int? imageWidth,
+    int? imageHeight,
+    Map<int, List<PlayerPose>>? posesByFrame,
   }) {
     if (records.isEmpty) return ShotAnalyticsSummary.empty;
     final safeFps = fps > 0 ? fps : 30.0;
     final courtPixelHeight = _estimateCourtPixelHeight(courtMapper);
+
+    final corners = courtMapper.imageCorners.asList;
+    var estW = 640.0;
+    var estH = 480.0;
+    for (final c in corners) {
+      if (c.x * 1.25 > estW) estW = c.x * 1.25;
+      if (c.y * 1.12 > estH) estH = c.y * 1.12;
+    }
+    final camera3D = MonocularCourtCamera.fromCourtMapper(
+      courtMapper,
+      imageWidth: (imageWidth != null && imageWidth > 16)
+          ? imageWidth.toDouble()
+          : estW,
+      imageHeight: (imageHeight != null && imageHeight > 16)
+          ? imageHeight.toDouble()
+          : estH,
+    );
 
     final segments = _extractContinuousBallSegments(
       records,
@@ -257,6 +282,7 @@ class ShotAnalyticsEngine {
           endCourt: landCourt,
           hitter: inferredHitter,
           courtMapper: courtMapper,
+          camera3D: camera3D,
           courtPixelHeight: courtPixelHeight,
           isFirstShotInRally: isNewRallyWindow,
           isTerminal: true,
@@ -292,6 +318,7 @@ class ShotAnalyticsEngine {
           estimatedLaunchSpeedKmh: cls.estimatedLaunchSpeedKmh,
           avgFlightSpeedKmh: cls.avgFlightSpeedKmh,
           speedConfidence: cls.speedConfidence,
+          trajectory3D: cls.trajectory3D,
         ));
         allLandings.add(_makeLandingPoint(
           sample: terminalSample,
@@ -322,6 +349,7 @@ class ShotAnalyticsEngine {
           endCourt: nextHit.hitCourtPosition,
           hitter: curHit.hitter,
           courtMapper: courtMapper,
+          camera3D: camera3D,
           courtPixelHeight: courtPixelHeight,
           isFirstShotInRally: isServeFlags[k],
           isTerminal: false,
@@ -354,6 +382,7 @@ class ShotAnalyticsEngine {
           estimatedLaunchSpeedKmh: cls.estimatedLaunchSpeedKmh,
           avgFlightSpeedKmh: cls.avgFlightSpeedKmh,
           speedConfidence: cls.speedConfidence,
+          trajectory3D: cls.trajectory3D,
         ));
 
         final lp = _makeLandingPoint(
@@ -386,6 +415,7 @@ class ShotAnalyticsEngine {
             endCourt: landCourt,
             hitter: lastHit.hitter,
             courtMapper: courtMapper,
+            camera3D: camera3D,
             courtPixelHeight: courtPixelHeight,
             isFirstShotInRally: isServeFlags.last,
             isTerminal: true,
@@ -417,6 +447,7 @@ class ShotAnalyticsEngine {
             estimatedLaunchSpeedKmh: cls.estimatedLaunchSpeedKmh,
             avgFlightSpeedKmh: cls.avgFlightSpeedKmh,
             speedConfidence: cls.speedConfidence,
+            trajectory3D: cls.trajectory3D,
           ));
           final lp = _makeLandingPoint(
             sample: terminalSample,
@@ -441,11 +472,20 @@ class ShotAnalyticsEngine {
       ));
     }
 
+    final biomechanics = StrokeBiomechanicsAnalyzer.analyzeAll(
+      hitEvents: allHits,
+      trajectories: allTrajectories,
+      records: records,
+      posesByFrame: posesByFrame,
+      fps: safeFps,
+    );
+
     return ShotAnalyticsSummary.fromParts(
       hitEvents: allHits,
       landingPoints: allLandings,
       trajectories: allTrajectories,
       movementSamples: allMovementSamples,
+      biomechanicsSamples: biomechanics,
     );
   }
 
@@ -839,6 +879,7 @@ class ShotAnalyticsEngine {
     required Point2D endCourt,
     required PlayerSide hitter,
     required CourtMapper courtMapper,
+    required MonocularCourtCamera camera3D,
     required double courtPixelHeight,
     required bool isFirstShotInRally,
     required bool isTerminal,
@@ -887,6 +928,47 @@ class ShotAnalyticsEngine {
       sampleCount: endIdx - startIdx + 1,
     );
 
+    // v1.05 MonoTrack 3D 物理飞行重构与 3D 离拍合速度自适应融合
+    final obs = <({double timeSec, Point2D image})>[];
+    for (var i = startIdx; i <= endIdx; i++) {
+      if (!seg[i].interpolated || i == startIdx || i == endIdx) {
+        obs.add((timeSec: seg[i].timeSec, image: seg[i].image));
+      }
+    }
+    final traj3D = MonoTrack3DSolver.solveShot(
+      camera: camera3D,
+      observations: obs,
+      startCourt: startCourt,
+      endCourt: endCourt,
+      shotType: res.type,
+      isTerminal: isTerminal,
+      courtPixelHeight: courtPixelHeight,
+    );
+
+    var fusedLaunchKmh = speedRes.launchKmh;
+    var fusedConf = speedRes.confidence;
+    if (traj3D != null &&
+        fusedLaunchKmh != null &&
+        traj3D.reprojectionErrorPx <= courtPixelHeight * 0.09) {
+      final l3d = traj3D.launchSpeed3DKmh;
+      if (l3d >= fusedLaunchKmh * 0.55 && l3d <= fusedLaunchKmh * 1.85) {
+        final maxTypeKmh = switch (res.type) {
+          ShotType.netShot => 150.0,
+          ShotType.serveShort => 160.0,
+          ShotType.drop => 230.0,
+          ShotType.clear || ShotType.lift || ShotType.serveDeep => 320.0,
+          ShotType.drive => 340.0,
+          ShotType.smash => 380.0,
+        };
+        fusedLaunchKmh = double.parse(
+          (0.60 * l3d + 0.40 * fusedLaunchKmh)
+              .clamp(20.0, maxTypeKmh)
+              .toStringAsFixed(1),
+        );
+        fusedConf = math.max(fusedConf, 0.90);
+      }
+    }
+
     return _ClassifiedShot(
       type: res.type,
       serveZone: res.serveZone,
@@ -896,9 +978,10 @@ class ShotAnalyticsEngine {
       courtDistanceM: courtDist,
       avgCourtSpeedMps: avgSpeed,
       arcRatio: arcRatio,
-      estimatedLaunchSpeedKmh: speedRes.launchKmh,
+      estimatedLaunchSpeedKmh: fusedLaunchKmh,
       avgFlightSpeedKmh: speedRes.avgFlightKmh,
-      speedConfidence: speedRes.confidence,
+      speedConfidence: fusedConf,
+      trajectory3D: traj3D,
     );
   }
 

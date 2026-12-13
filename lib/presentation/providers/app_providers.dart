@@ -328,6 +328,7 @@ class PipelineController extends StateNotifier<PipelineState> {
           hitPointsPath: result.hitPointsPath,
           playerHitPositionsPath: result.playerHitPositionsPath,
           shuttleSpeedPath: result.shuttleSpeedPath,
+          shuttleElevation3DPath: result.shuttleElevation3DPath,
           shotAnalyticsPath: result.shotAnalyticsPath,
           upperTotalDistance: result.finalStats.upper.matchDistance,
           lowerTotalDistance: result.finalStats.lower.matchDistance,
@@ -414,6 +415,8 @@ Future<PipelineRunResult> loadHistoryAsResult(AnalysisHistoryItem item) async {
           records: records,
           courtMapper: CourtMapper(court.corners),
           fps: item.fps,
+          imageWidth: court.imageWidth,
+          imageHeight: court.imageHeight,
         )
       : ShotAnalyticsSummary.empty;
 
@@ -446,6 +449,7 @@ Future<PipelineRunResult> loadHistoryAsResult(AnalysisHistoryItem item) async {
     hitPointsPath: item.hitPointsPath,
     playerHitPositionsPath: item.playerHitPositionsPath,
     shuttleSpeedPath: item.shuttleSpeedPath,
+    shuttleElevation3DPath: item.shuttleElevation3DPath,
     shotAnalyticsPath: item.shotAnalyticsPath,
   );
 }

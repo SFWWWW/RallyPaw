@@ -195,6 +195,7 @@ class AnalysisPipeline {
       final strings = AppStrings(config.language);
 
       final records = <DetectionRecord>[];
+      final posesByFrame = <int, List<PlayerPose>>{};
       var detectFrameCount = 0;
       var poseSkippedFrames = 0;
       var lastOnCourtPoses = const <PlayerPose>[];
@@ -314,6 +315,9 @@ class AnalysisPipeline {
             rallyId: rallyStep.rallyCount > 0 ? rallyStep.rallyCount : null,
           );
           records.add(record);
+          if (onCourtPoses.isNotEmpty) {
+            posesByFrame[frameIndex] = onCourtPoses;
+          }
 
           final speedSnap = encoderActive
               ? onlineSpeed.update(
@@ -455,6 +459,9 @@ class AnalysisPipeline {
         records: records,
         courtMapper: courtMapper,
         fps: fps,
+        imageWidth: frameSource.width,
+        imageHeight: frameSource.height,
+        posesByFrame: posesByFrame,
       );
 
       // Phase 2（离线视频精确渲染 Pass）：使用 ShotAnalyticsEngine 的唯一真源初速重渲染硬件 H.264 视频
@@ -518,6 +525,7 @@ class AnalysisPipeline {
       String? hitPointsPath;
       String? playerHitPositionsPath;
       String? shuttleSpeedPath;
+      String? shuttleElevation3DPath;
       if (config.generatePositionCharts && records.isNotEmpty) {
         final upperPts = records
             .where((r) => r.upperPlayer.court != null)
@@ -570,6 +578,12 @@ class AnalysisPipeline {
           'tactical',
           'shuttle_speed_profile.png',
         );
+        shuttleElevation3DPath = p.join(
+          outputDir,
+          'position_visualizations',
+          'tactical',
+          'shuttle_3d_elevation.png',
+        );
 
         await ChartPngExporter.exportHeatmapPng(
           outputPath: heatmapPath,
@@ -601,6 +615,10 @@ class AnalysisPipeline {
           outputPath: shuttleSpeedPath,
           analytics: shotAnalytics,
         );
+        await ChartPngExporter.exportSideElevation3DPng(
+          outputPath: shuttleElevation3DPath,
+          analytics: shotAnalytics,
+        );
       }
 
       sw.stop();
@@ -626,6 +644,7 @@ class AnalysisPipeline {
         hitPointsPath: hitPointsPath,
         playerHitPositionsPath: playerHitPositionsPath,
         shuttleSpeedPath: shuttleSpeedPath,
+        shuttleElevation3DPath: shuttleElevation3DPath,
         shotAnalyticsPath: shotAnalyticsPath,
       );
 

@@ -179,6 +179,7 @@ class ShuttleTrajectorySegment {
     this.estimatedLaunchSpeedKmh,
     this.avgFlightSpeedKmh,
     this.speedConfidence = 0.0,
+    this.trajectory3D,
   });
 
   final int? rallyId;
@@ -214,6 +215,9 @@ class ShuttleTrajectorySegment {
   /// v1.04 测速置信度 [0, 1]。
   final double speedConfidence;
 
+  /// v1.05 MonoTrack 3D 物理飞行轨迹与过网净高剖面。
+  final Trajectory3DProfile? trajectory3D;
+
   Map<String, dynamic> toJson() => {
         if (rallyId != null) 'rally_id': rallyId,
         'start_frame': startFrame,
@@ -234,10 +238,275 @@ class ShuttleTrajectorySegment {
           'avg_flight_speed_kmh':
               double.parse(avgFlightSpeedKmh!.toStringAsFixed(1)),
         'speed_confidence': double.parse(speedConfidence.toStringAsFixed(3)),
+        if (trajectory3D != null) 'trajectory_3d': trajectory3D!.toJson(),
         'court_points':
             courtPoints.map((p) => p.toList(fractionDigits: 2)).toList(),
         'landing_point': landingPoint?.toList(fractionDigits: 2),
         'is_terminal': isTerminal,
+      };
+}
+
+/// v1.05 单目 MonoTrack 3D 空间轨迹采样点（标准球场坐标系：x 宽 0..6.1m, y 长 0..13.4m, z 高度 ≥ 0m）。
+class Point3D {
+  const Point3D({
+    required this.x,
+    required this.y,
+    required this.z,
+    this.timeSec = 0.0,
+  });
+
+  final double x;
+  final double y;
+  final double z;
+  final double timeSec;
+
+  Map<String, dynamic> toJson() => {
+        'x': double.parse(x.toStringAsFixed(2)),
+        'y': double.parse(y.toStringAsFixed(2)),
+        'z': double.parse(z.toStringAsFixed(2)),
+        't': double.parse(timeSec.toStringAsFixed(3)),
+      };
+}
+
+/// v1.05 MonoTrack 单拍 3D 物理飞行剖面（RK4 气动阻力方程 + 隐式相机标定重投影求解）。
+class Trajectory3DProfile {
+  const Trajectory3DProfile({
+    required this.points3D,
+    required this.launchSpeed3DKmh,
+    required this.launchElevationDeg,
+    required this.apexHeightM,
+    this.netClearanceM,
+    this.reprojectionErrorPx = 0.0,
+    this.estimatedDragLengthM = 4.6,
+  });
+
+  final List<Point3D> points3D;
+
+  /// 3D 空间真实合初速（km/h）。
+  final double launchSpeed3DKmh;
+
+  /// 离拍俯仰角（度，正值向上挑/高远，负值向下压杀）。
+  final double launchElevationDeg;
+
+  /// 飞行最高点离地高度（米）。
+  final double apexHeightM;
+
+  /// 过网净高（球过 y=6.7m 网面时高度与 1.524m 网高的差值，米）。
+  final double? netClearanceM;
+
+  /// 优化后 3D→2D 平均像素重投影误差。
+  final double reprojectionErrorPx;
+
+  /// 拟合得到的等效空气阻力特征长度 L_drag（米）。
+  final double estimatedDragLengthM;
+
+  Map<String, dynamic> toJson() => {
+        'launch_speed_3d_kmh':
+            double.parse(launchSpeed3DKmh.toStringAsFixed(1)),
+        'launch_elevation_deg':
+            double.parse(launchElevationDeg.toStringAsFixed(1)),
+        'apex_height_m': double.parse(apexHeightM.toStringAsFixed(2)),
+        if (netClearanceM != null)
+          'net_clearance_m': double.parse(netClearanceM!.toStringAsFixed(2)),
+        'reprojection_error_px':
+            double.parse(reprojectionErrorPx.toStringAsFixed(2)),
+        'drag_length_m': double.parse(estimatedDragLengthM.toStringAsFixed(2)),
+        'points_3d': points3D.map((e) => e.toJson()).toList(growable: false),
+      };
+}
+
+/// v1.05 击球动作生物力学体检诊断码（离线多语映射）。
+enum BiomechanicsTipCode {
+  goodForm('bio_tip_good_form'),
+  extendElbowMore('bio_tip_extend_elbow'),
+  contactHigher('bio_tip_contact_higher'),
+  fasterWristSnap('bio_tip_faster_snap'),
+  prepareEarlier('bio_tip_prepare_earlier'),
+  turnTorsoMore('bio_tip_turn_torso');
+
+  const BiomechanicsTipCode(this.i18nKey);
+  final String i18nKey;
+}
+
+/// v1.05 SmashMaster AI 离线动作生物力学单拍体检样本。
+class StrokeBiomechanicsSample {
+  const StrokeBiomechanicsSample({
+    required this.frame,
+    required this.hitter,
+    required this.overallScore,
+    this.rallyId,
+    this.shotType,
+    this.dominantArm = 'right',
+    this.elbowExtensionDeg,
+    this.contactHeightRatio,
+    this.snapAngularVelDegPerSec,
+    this.torsoRotationDeg,
+    this.preparationReady = true,
+    this.hasFullSkeleton = true,
+    this.tips = const [],
+  });
+
+  final int frame;
+  final int? rallyId;
+  final PlayerSide hitter;
+  final ShotType? shotType;
+  final String dominantArm;
+
+  /// 击球瞬间肘部伸展角（肩-肘-腕，度）。
+  final double? elbowExtensionDeg;
+
+  /// 相对身高归一化的击球点高度比（(踝Y - 腕Y) / (踝Y - 鼻Y)）。
+  final double? contactHeightRatio;
+
+  /// 击球瞬间前臂鞭打角速度峰值（度/秒）。
+  final double? snapAngularVelDegPerSec;
+
+  /// 架拍到击球阶段转体幅度代理（度）。
+  final double? torsoRotationDeg;
+
+  /// 架拍期腕/肘是否有效抬高至肩线之上。
+  final bool preparationReady;
+
+  /// 是否具备完整 17 关键点骨架（历史记录仅手腕点回算时为 false）。
+  final bool hasFullSkeleton;
+
+  /// 动作综合体检得分 [0, 100]。
+  final double overallScore;
+
+  final List<BiomechanicsTipCode> tips;
+
+  Map<String, dynamic> toJson() => {
+        'frame': frame,
+        if (rallyId != null) 'rally_id': rallyId,
+        'hitter': hitter.id,
+        if (shotType != null) 'shot_type': shotType!.id,
+        'dominant_arm': dominantArm,
+        if (elbowExtensionDeg != null)
+          'elbow_extension_deg':
+              double.parse(elbowExtensionDeg!.toStringAsFixed(1)),
+        if (contactHeightRatio != null)
+          'contact_height_ratio':
+              double.parse(contactHeightRatio!.toStringAsFixed(3)),
+        if (snapAngularVelDegPerSec != null)
+          'snap_angular_vel_deg_s':
+              double.parse(snapAngularVelDegPerSec!.toStringAsFixed(1)),
+        if (torsoRotationDeg != null)
+          'torso_rotation_deg':
+              double.parse(torsoRotationDeg!.toStringAsFixed(1)),
+        'preparation_ready': preparationReady,
+        'has_full_skeleton': hasFullSkeleton,
+        'overall_score': double.parse(overallScore.toStringAsFixed(1)),
+        'tips': tips.map((t) => t.name).toList(growable: false),
+      };
+}
+
+/// v1.05 单方球员动作生物力学综合汇总。
+class PlayerBiomechanicsSummary {
+  const PlayerBiomechanicsSummary({
+    required this.side,
+    this.sampleCount = 0,
+    this.avgOverallScore = 0.0,
+    this.avgElbowExtensionDeg = 0.0,
+    this.avgContactHeightRatio = 0.0,
+    this.avgSnapAngularVelDegPerSec = 0.0,
+    this.avgTorsoRotationDeg = 0.0,
+    this.preparationReadyRatio = 0.0,
+    this.topTips = const [],
+  });
+
+  final PlayerSide side;
+  final int sampleCount;
+  final double avgOverallScore;
+  final double avgElbowExtensionDeg;
+  final double avgContactHeightRatio;
+  final double avgSnapAngularVelDegPerSec;
+  final double avgTorsoRotationDeg;
+  final double preparationReadyRatio;
+  final List<BiomechanicsTipCode> topTips;
+
+  static PlayerBiomechanicsSummary emptyFor(PlayerSide side) =>
+      PlayerBiomechanicsSummary(side: side);
+
+  factory PlayerBiomechanicsSummary.fromSamples(
+    PlayerSide side,
+    List<StrokeBiomechanicsSample> samples,
+  ) {
+    final mine = samples.where((s) => s.hitter == side).toList(growable: false);
+    if (mine.isEmpty) return PlayerBiomechanicsSummary.emptyFor(side);
+
+    var sumScore = 0.0;
+    var sumElbow = 0.0;
+    var cntElbow = 0;
+    var sumHeight = 0.0;
+    var cntHeight = 0;
+    var sumSnap = 0.0;
+    var cntSnap = 0;
+    var sumTorso = 0.0;
+    var cntTorso = 0;
+    var prepOk = 0;
+    final tipCounts = <BiomechanicsTipCode, int>{};
+
+    for (final s in mine) {
+      sumScore += s.overallScore;
+      if (s.elbowExtensionDeg != null) {
+        sumElbow += s.elbowExtensionDeg!;
+        cntElbow++;
+      }
+      if (s.contactHeightRatio != null) {
+        sumHeight += s.contactHeightRatio!;
+        cntHeight++;
+      }
+      if (s.snapAngularVelDegPerSec != null) {
+        sumSnap += s.snapAngularVelDegPerSec!;
+        cntSnap++;
+      }
+      if (s.torsoRotationDeg != null) {
+        sumTorso += s.torsoRotationDeg!;
+        cntTorso++;
+      }
+      if (s.preparationReady) prepOk++;
+      for (final tip in s.tips) {
+        if (tip == BiomechanicsTipCode.goodForm) continue;
+        tipCounts[tip] = (tipCounts[tip] ?? 0) + 1;
+      }
+    }
+
+    final sortedTips = tipCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final top = sortedTips.isNotEmpty
+        ? sortedTips.take(2).map((e) => e.key).toList(growable: false)
+        : const [BiomechanicsTipCode.goodForm];
+
+    final n = mine.length;
+    return PlayerBiomechanicsSummary(
+      side: side,
+      sampleCount: n,
+      avgOverallScore: sumScore / n,
+      avgElbowExtensionDeg: cntElbow > 0 ? sumElbow / cntElbow : 0.0,
+      avgContactHeightRatio: cntHeight > 0 ? sumHeight / cntHeight : 0.0,
+      avgSnapAngularVelDegPerSec: cntSnap > 0 ? sumSnap / cntSnap : 0.0,
+      avgTorsoRotationDeg: cntTorso > 0 ? sumTorso / cntTorso : 0.0,
+      preparationReadyRatio: prepOk / n,
+      topTips: List<BiomechanicsTipCode>.unmodifiable(top),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'side': side.id,
+        'sample_count': sampleCount,
+        'avg_overall_score':
+            double.parse(avgOverallScore.toStringAsFixed(1)),
+        'avg_elbow_extension_deg':
+            double.parse(avgElbowExtensionDeg.toStringAsFixed(1)),
+        'avg_contact_height_ratio':
+            double.parse(avgContactHeightRatio.toStringAsFixed(3)),
+        'avg_snap_angular_vel_deg_s':
+            double.parse(avgSnapAngularVelDegPerSec.toStringAsFixed(1)),
+        'avg_torso_rotation_deg':
+            double.parse(avgTorsoRotationDeg.toStringAsFixed(1)),
+        'preparation_ready_ratio':
+            double.parse(preparationReadyRatio.toStringAsFixed(3)),
+        'top_tips': topTips.map((e) => e.name).toList(growable: false),
       };
 }
 
@@ -448,6 +717,10 @@ class PlayerTacticalMetrics {
     this.avgLaunchSpeedKmh = 0.0,
     this.avgFlightSpeedKmh = 0.0,
     this.avgSpeedByShotType = const {},
+    this.avgNetClearanceM = 0.0,
+    this.avgApexHeightM = 0.0,
+    this.maxApexHeightM = 0.0,
+    this.avgSmashAngleDeg = 0.0,
   });
 
   final PlayerSide side;
@@ -498,6 +771,12 @@ class PlayerTacticalMetrics {
 
   /// v1.04 各球种平均出球初速（km/h）。
   final Map<ShotType, double> avgSpeedByShotType;
+
+  /// v1.05 3D 轨迹平均过网净高 / 平均弧顶高度 / 最大弧顶高度 / 杀球平均下压角。
+  final double avgNetClearanceM;
+  final double avgApexHeightM;
+  final double maxApexHeightM;
+  final double avgSmashAngleDeg;
 
   int get totalClassifiedShots =>
       shotTypeCounts.values.fold(0, (a, b) => a + b);
@@ -551,27 +830,41 @@ class PlayerTacticalMetrics {
           for (final e in avgSpeedByShotType.entries)
             e.key.id: double.parse(e.value.toStringAsFixed(1)),
         },
+        'avg_net_clearance_m':
+            double.parse(avgNetClearanceM.toStringAsFixed(2)),
+        'avg_apex_height_m':
+            double.parse(avgApexHeightM.toStringAsFixed(2)),
+        'max_apex_height_m':
+            double.parse(maxApexHeightM.toStringAsFixed(2)),
+        'avg_smash_angle_deg':
+            double.parse(avgSmashAngleDeg.toStringAsFixed(1)),
       };
 }
 
-/// 整场或单回合的击球、落点、移动效率与球种综合统计结果（驱动 v1.0.2 + v1.0.3 全部技战术图表）。
+/// 整场或单回合的击球、落点、移动效率与球种综合统计结果（驱动 v1.0.2 ~ v1.0.5 全部技战术图表）。
 class ShotAnalyticsSummary {
   const ShotAnalyticsSummary({
     this.hitEvents = const [],
     this.landingPoints = const [],
     this.trajectories = const [],
     this.movementSamples = const [],
+    this.biomechanicsSamples = const [],
     this.upperHalfLandingZones = LandingZoneStats.empty,
     this.lowerHalfLandingZones = LandingZoneStats.empty,
     this.overallLandingZones = LandingZoneStats.empty,
     this.upperMetrics = const PlayerTacticalMetrics(side: PlayerSide.upper),
     this.lowerMetrics = const PlayerTacticalMetrics(side: PlayerSide.lower),
+    this.upperBiomechanics =
+        const PlayerBiomechanicsSummary(side: PlayerSide.upper),
+    this.lowerBiomechanics =
+        const PlayerBiomechanicsSummary(side: PlayerSide.lower),
   });
 
   final List<HitEvent> hitEvents;
   final List<LandingPoint> landingPoints;
   final List<ShuttleTrajectorySegment> trajectories;
   final List<ShotMovementSample> movementSamples;
+  final List<StrokeBiomechanicsSample> biomechanicsSamples;
 
   /// 落入上半场（y < 6.7m）的九宫格占比统计。
   final LandingZoneStats upperHalfLandingZones;
@@ -588,14 +881,21 @@ class ShotAnalyticsSummary {
   /// 下半场球员的移动距离、效率、球种与进攻落点统计。
   final PlayerTacticalMetrics lowerMetrics;
 
+  /// 上半场球员动作生物力学体检汇总。
+  final PlayerBiomechanicsSummary upperBiomechanics;
+
+  /// 下半场球员动作生物力学体检汇总。
+  final PlayerBiomechanicsSummary lowerBiomechanics;
+
   static const empty = ShotAnalyticsSummary();
 
-  /// 从明细列表统一聚合出全部 v1.0.3 指标（供分析管线与按回合筛选复用）。
+  /// 从明细列表统一聚合出全部 v1.0.3 ~ v1.0.5 指标（供分析管线与按回合筛选复用）。
   factory ShotAnalyticsSummary.fromParts({
     required List<HitEvent> hitEvents,
     required List<LandingPoint> landingPoints,
     required List<ShuttleTrajectorySegment> trajectories,
     required List<ShotMovementSample> movementSamples,
+    List<StrokeBiomechanicsSample> biomechanicsSamples = const [],
   }) {
     final upperHalfLandings =
         landingPoints.where((e) => e.targetHalf == PlayerSide.upper);
@@ -607,6 +907,8 @@ class ShotAnalyticsSummary {
       landingPoints: List<LandingPoint>.unmodifiable(landingPoints),
       trajectories: List<ShuttleTrajectorySegment>.unmodifiable(trajectories),
       movementSamples: List<ShotMovementSample>.unmodifiable(movementSamples),
+      biomechanicsSamples:
+          List<StrokeBiomechanicsSample>.unmodifiable(biomechanicsSamples),
       upperHalfLandingZones: LandingZoneStats.fromLandings(upperHalfLandings),
       lowerHalfLandingZones: LandingZoneStats.fromLandings(lowerHalfLandings),
       overallLandingZones: LandingZoneStats.fromLandings(landingPoints),
@@ -621,6 +923,14 @@ class ShotAnalyticsSummary {
         movementSamples: movementSamples,
         trajectories: trajectories,
         landingPoints: landingPoints,
+      ),
+      upperBiomechanics: PlayerBiomechanicsSummary.fromSamples(
+        PlayerSide.upper,
+        biomechanicsSamples,
+      ),
+      lowerBiomechanics: PlayerBiomechanicsSummary.fromSamples(
+        PlayerSide.lower,
+        biomechanicsSamples,
       ),
     );
   }
@@ -655,6 +965,13 @@ class ShotAnalyticsSummary {
     var flightCnt = 0;
     final speedSumsByType = <ShotType, double>{};
     final speedCntsByType = <ShotType, int>{};
+    var sumClearance = 0.0;
+    var cntClearance = 0;
+    var sumApex = 0.0;
+    var cntApex = 0;
+    var maxApex = 0.0;
+    var sumSmashAngle = 0.0;
+    var cntSmashAngle = 0;
 
     for (final t in myTrajs) {
       if (t.shotType != null) {
@@ -691,6 +1008,22 @@ class ShotAnalyticsSummary {
         sumFlight += fs;
         flightCnt++;
       }
+      final t3d = t.trajectory3D;
+      if (t3d != null) {
+        if (t3d.netClearanceM != null) {
+          sumClearance += t3d.netClearanceM!;
+          cntClearance++;
+        }
+        if (t3d.apexHeightM > 0) {
+          sumApex += t3d.apexHeightM;
+          cntApex++;
+          if (t3d.apexHeightM > maxApex) maxApex = t3d.apexHeightM;
+        }
+        if (t.shotType == ShotType.smash) {
+          sumSmashAngle += t3d.launchElevationDeg;
+          cntSmashAngle++;
+        }
+      }
     }
 
     final avgLaunch = launchCnt > 0 ? sumLaunch / launchCnt : 0.0;
@@ -699,6 +1032,10 @@ class ShotAnalyticsSummary {
       for (final e in speedSumsByType.entries)
         e.key: e.value / (speedCntsByType[e.key] ?? 1),
     };
+    final avgClearance = cntClearance > 0 ? sumClearance / cntClearance : 0.0;
+    final avgApex = cntApex > 0 ? sumApex / cntApex : 0.0;
+    final avgSmashAngle =
+        cntSmashAngle > 0 ? sumSmashAngle / cntSmashAngle : 0.0;
 
     if (mySamples.isEmpty) {
       return PlayerTacticalMetrics(
@@ -716,6 +1053,10 @@ class ShotAnalyticsSummary {
         avgLaunchSpeedKmh: avgLaunch,
         avgFlightSpeedKmh: avgFlight,
         avgSpeedByShotType: Map<ShotType, double>.unmodifiable(avgByType),
+        avgNetClearanceM: avgClearance,
+        avgApexHeightM: avgApex,
+        maxApexHeightM: maxApex,
+        avgSmashAngleDeg: avgSmashAngle,
       );
     }
 
@@ -790,6 +1131,10 @@ class ShotAnalyticsSummary {
       avgLaunchSpeedKmh: avgLaunch,
       avgFlightSpeedKmh: avgFlight,
       avgSpeedByShotType: Map<ShotType, double>.unmodifiable(avgByType),
+      avgNetClearanceM: avgClearance,
+      avgApexHeightM: avgApex,
+      maxApexHeightM: maxApex,
+      avgSmashAngleDeg: avgSmashAngle,
     );
   }
 
@@ -872,6 +1217,9 @@ class ShotAnalyticsSummary {
       movementSamples: movementSamples
           .where((e) => e.rallyId == rallyId)
           .toList(growable: false),
+      biomechanicsSamples: biomechanicsSamples
+          .where((e) => e.rallyId == rallyId)
+          .toList(growable: false),
     );
   }
 
@@ -916,6 +1264,12 @@ class ShotAnalyticsSummary {
         'tactical_metrics': {
           'upper': upperMetrics.toJson(),
           'lower': lowerMetrics.toJson(),
+        },
+        'biomechanics': {
+          'upper': upperBiomechanics.toJson(),
+          'lower': lowerBiomechanics.toJson(),
+          'samples':
+              biomechanicsSamples.map((e) => e.toJson()).toList(growable: false),
         },
         'fastest_shots': fastestShots.map((e) => e.toJson()).toList(),
         'hit_events': hitEvents.map((e) => e.toJson()).toList(),

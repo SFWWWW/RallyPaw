@@ -20,6 +20,9 @@ class CourtConstants {
   /// 球网中线 Y 坐标（米）
   static const double netY = courtLength / 2.0;
 
+  /// 标准球网中点高度（米）
+  static const double netHeight = 1.524;
+
   /// 球场外扩球员过滤容差（米）
   static const double playerCourtFilterMargin = 0.75;
 

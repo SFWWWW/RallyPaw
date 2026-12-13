@@ -46,6 +46,9 @@
   - **Initial Launch Speed Inversion & Missed-Shot Recovery**: Fuses a quadratic aerodynamic drag model (`L_drag ≈ 4.6m`) with early-window local perspective velocity to estimate broadcast-grade initial launch speed (`km/h`), plus middle opposite-return recovery and short net-shot recall improvements;
   - **Two-Phase Hardware Video Speed Box**: Renders the annotated H.264 video in a fast post-analytics hardware pass using the exact same source of truth as the Canvas Inspector and charts, showing hitter side, shot type, and launch speed in the corner HUD;
   - **Speed Dashboard & Interactive Controls**: Compact collapsible accordion tabs on the Stats view, segmented speed tabs with full shot-by-shot breakdown, Top 5 fastest leaderboard, 300 DPI `shuttle_speed_profile.png` export, Canvas Inspector **play/pause/0.25x–1.0x speed & quick shot-jump**, and **double-tap corner arrow-key fine-tuning**.
+- **🌐 v1.0.5 Monocular 3D Trajectory & Offline Stroke Biomechanics**:
+  - **MonoTrack 3D Physics Solver**: Implicitly decomposes focal length & camera extrinsics from the existing 4 court corners (zero extra calibration) and runs RK4 aerodynamic drag optimization to recover **3D initial velocity fusion**, **net clearance (cm)**, **apex height (m)**, and **smash launch angle (°)**, plus an interactive side-elevation 3D profile tab and 300 DPI `shuttle_3d_elevation.png` export;
+  - **SmashMaster AI Offline Biomechanics Checkup**: Samples the 17-keypoint strike window on-device (with fallback for legacy history entries) to evaluate **elbow extension angle**, **relative contact height ratio**, **peak forearm snap velocity**, and **early preparation / torso rotation**, scoring 0–100 with trilingual coaching tips.
 - **Extensible Architecture & Localization**:
   - Unified `FrameStreamSource` abstraction with `RealtimeCameraStreamSource` ready for future live camera analysis;
   - Runtime hot-switchable **Chinese / English / Japanese** UI & charts, Material 3 Dark/Light/System themes.
@@ -58,8 +61,10 @@
 - **v1.0.1**: **⚡ Turbo Mode** with video frame stride, pose frame-skipping, parallel Pose+Ball inference, dynamic local ball ROI, and optional skip-MP4 mode.
 - **v1.0.2**: **Shuttlecock Landing & Trajectory Chart**, **Shot Hit-Point Distribution Chart**, and **Player Position at Hit Moment Chart**, plus 300 DPI PNG exports, `shot_analytics.json`, and Android Release R8 ProGuard keep rules.
 - **v1.0.3**: **9-Grid Landing Zone Analysis**, **Avg Movement Distance per Shot**, **Movement-to-Shot Efficiency Comparison**, and **8-Class Shot Classification (with Serve Zones 1–5)**.
-- **v1.0.4 (Current)**: **Shuttlecock Initial Launch Speed Measurement**, **Two-Phase Exact Video Shot Speed Box**, **Canvas Inspector Playback & Shot Quick-Jump**, **Collapsible Accordion Stats Tabs**, and **Double-Tap Court Corner Arrow-Key Nudge**.
-- **v1.1.0 (Planned)**: Personal target-zone drills, 17-keypoint stroke biomechanics check, and longitudinal player progress tracking.
+- **v1.0.4**: **Shuttlecock Initial Launch Speed Measurement**, **Two-Phase Exact Video Shot Speed Box**, **Canvas Inspector Playback & Shot Quick-Jump**, **Collapsible Accordion Stats Tabs**, and **Double-Tap Court Corner Arrow-Key Nudge**.
+- **v1.0.5 (Current)**: Distilled **MonoTrack** monocular 3D trajectory solver (net clearance, apex height, smash launch angle, side-elevation 3D profile) and **SmashMaster AI** offline 17-keypoint stroke biomechanics checkup (elbow extension, contact height ratio, snap velocity, preparation rate & coaching tips).
+- **v1.0.6 (Planned)**: Upgrade pose backbone to **YOLO26n-pose** (NMS-Free `[1,300,57]`, DFL-free mobile acceleration).
+- **v1.1.0 (Planned)**: Custom lightweight **TrackNet-Mobile** shuttle tracker, zero-copy live camera pipeline (with pose-free focus mode), and BWF auto-scoring scoreboard.
 
 ---
 

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/constants/court_constants.dart';
 import '../../core/i18n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/shot_analytics.dart';
@@ -71,6 +72,19 @@ class _TacticalComparisonDashboardState
         ? '${strings.t('legend_in_court')} ${(analytics.inCourtRatio * 100).round()}%'
         : strings.t('stats_tap_to_expand');
 
+    final trajsWith3D = analytics.trajectories
+        .where((t) => t.trajectory3D != null)
+        .toList(growable: false);
+    final summary3D = trajsWith3D.isNotEmpty
+        ? '${math.max(upper.maxApexHeightM, lower.maxApexHeightM).toStringAsFixed(1)}m max'
+        : strings.t('stats_tap_to_expand');
+
+    final upperBio = analytics.upperBiomechanics;
+    final lowerBio = analytics.lowerBiomechanics;
+    final bioSummary = (upperBio.sampleCount > 0 || lowerBio.sampleCount > 0)
+        ? '${upperBio.avgOverallScore.round()} vs ${lowerBio.avgOverallScore.round()}'
+        : strings.t('stats_tap_to_expand');
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -82,6 +96,31 @@ class _TacticalComparisonDashboardState
           onToggle: () => _toggle('speed'),
           child: _ShuttleSpeedComparisonBody(
             analytics: analytics,
+            strings: strings,
+          ),
+        ),
+        const SizedBox(height: 8),
+        CollapsibleStatsSectionCard(
+          icon: Icons.threed_rotation_rounded,
+          title: strings.t('v105_3d_title'),
+          summaryText: summary3D,
+          expanded: _expandedSections.contains('3d_profile'),
+          onToggle: () => _toggle('3d_profile'),
+          child: _Trajectory3DElevationBody(
+            analytics: analytics,
+            strings: strings,
+          ),
+        ),
+        const SizedBox(height: 8),
+        CollapsibleStatsSectionCard(
+          icon: Icons.accessibility_new_rounded,
+          title: strings.t('v105_bio_title'),
+          summaryText: bioSummary,
+          expanded: _expandedSections.contains('biomechanics'),
+          onToggle: () => _toggle('biomechanics'),
+          child: _StrokeBiomechanicsBody(
+            upper: upperBio,
+            lower: lowerBio,
             strings: strings,
           ),
         ),
@@ -1445,13 +1484,413 @@ class _ServeZoneChip extends StatelessWidget {
               : Colors.white.withValues(alpha: 0.12),
         ),
       ),
-      child: Text(
+        child: Text(
         '$label: $total (U:$upperCount / L:$lowerCount)',
         style: TextStyle(
           fontSize: 11,
           color: total > 0 ? Colors.white : Colors.white54,
           fontWeight: total > 0 ? FontWeight.w600 : FontWeight.normal,
         ),
+      ),
+    );
+  }
+}
+
+class _Trajectory3DElevationBody extends StatefulWidget {
+  const _Trajectory3DElevationBody({
+    required this.analytics,
+    required this.strings,
+  });
+
+  final ShotAnalyticsSummary analytics;
+  final AppStrings strings;
+
+  @override
+  State<_Trajectory3DElevationBody> createState() =>
+      _Trajectory3DElevationBodyState();
+}
+
+class _Trajectory3DElevationBodyState extends State<_Trajectory3DElevationBody> {
+  PlayerSide? _sideFilter;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = widget.strings;
+    final upper = widget.analytics.upperMetrics;
+    final lower = widget.analytics.lowerMetrics;
+    final all3D = widget.analytics.trajectories
+        .where((t) => t.trajectory3D != null && t.trajectory3D!.points3D.length >= 2)
+        .toList(growable: false);
+
+    if (all3D.isEmpty) {
+      return Text(
+        strings.t('tactical_no_data'),
+        style: const TextStyle(color: Colors.white60, fontSize: 12),
+      );
+    }
+
+    final filtered = _sideFilter == null
+        ? all3D
+        : all3D.where((t) => t.hitter == _sideFilter).toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _DualMetricBar(
+          label: strings.t('v105_net_clearance'),
+          upperValue: math.max(0.0, upper.avgNetClearanceM),
+          lowerValue: math.max(0.0, lower.avgNetClearanceM),
+          maxScale: 2.5,
+          upperText: '${(upper.avgNetClearanceM * 100).round()} cm',
+          lowerText: '${(lower.avgNetClearanceM * 100).round()} cm',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const SizedBox(height: 8),
+        _DualMetricBar(
+          label: strings.t('v105_apex_height'),
+          upperValue: upper.maxApexHeightM,
+          lowerValue: lower.maxApexHeightM,
+          maxScale: math.max(
+            4.0,
+            math.max(upper.maxApexHeightM, lower.maxApexHeightM),
+          ),
+          upperText: '${upper.maxApexHeightM.toStringAsFixed(2)} m',
+          lowerText: '${lower.maxApexHeightM.toStringAsFixed(2)} m',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        if (upper.avgSmashAngleDeg != 0 || lower.avgSmashAngleDeg != 0) ...[
+          const SizedBox(height: 6),
+          Text(
+            '${strings.t('v105_smash_angle')}: '
+            '${strings.t('upper_player')} ${upper.avgSmashAngleDeg.toStringAsFixed(1)}° · '
+            '${strings.t('lower_player')} ${lower.avgSmashAngleDeg.toStringAsFixed(1)}°',
+            style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          children: [
+            ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: Text(
+                '${strings.t('v104_filter_all')} (${all3D.length})',
+                style: const TextStyle(fontSize: 11),
+              ),
+              selected: _sideFilter == null,
+              onSelected: (_) => setState(() => _sideFilter = null),
+            ),
+            ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: Text(
+                strings.t('upper_player'),
+                style: const TextStyle(fontSize: 11),
+              ),
+              selected: _sideFilter == PlayerSide.upper,
+              onSelected: (_) => setState(() => _sideFilter = PlayerSide.upper),
+            ),
+            ChoiceChip(
+              visualDensity: VisualDensity.compact,
+              label: Text(
+                strings.t('lower_player'),
+                style: const TextStyle(fontSize: 11),
+              ),
+              selected: _sideFilter == PlayerSide.lower,
+              onSelected: (_) => setState(() => _sideFilter = PlayerSide.lower),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          strings.t('v105_3d_side_view'),
+          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 145,
+          width: double.infinity,
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF15191D),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+            child: CustomPaint(
+              painter: _SideElevationProfilePainter(segments: filtered),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          strings.t('v105_3d_footnote'),
+          style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+        ),
+      ],
+    );
+  }
+}
+
+class _SideElevationProfilePainter extends CustomPainter {
+  _SideElevationProfilePainter({required this.segments});
+
+  final List<ShuttleTrajectorySegment> segments;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (segments.isEmpty) return;
+    const padL = 28.0;
+    const padR = 10.0;
+    const padT = 12.0;
+    const padB = 16.0;
+    final plotW = math.max(10.0, size.width - padL - padR);
+    final plotH = math.max(10.0, size.height - padT - padB);
+
+    var maxZ = 5.0;
+    for (final seg in segments) {
+      final t3d = seg.trajectory3D;
+      if (t3d != null && t3d.apexHeightM + 0.5 > maxZ) {
+        maxZ = math.min(9.0, (t3d.apexHeightM + 0.8).ceilToDouble());
+      }
+    }
+
+    double mapX(double courtY) =>
+        padL + (courtY.clamp(0.0, CourtConstants.courtLength) / CourtConstants.courtLength) * plotW;
+    double mapZ(double heightZ) =>
+        padT + (1.0 - (heightZ.clamp(0.0, maxZ) / maxZ)) * plotH;
+
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.10)
+      ..strokeWidth = 1.0;
+
+    for (final tick in [0.0, maxZ * 0.5, maxZ]) {
+      final py = mapZ(tick);
+      canvas.drawLine(Offset(padL, py), Offset(padL + plotW, py), gridPaint);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${tick.toStringAsFixed(0)}m',
+          style: const TextStyle(color: Colors.white54, fontSize: 9),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(2, py - tp.height / 2));
+    }
+
+    // 球网垂直柱（y = 6.7m, height = 1.524m）
+    final netX = mapX(CourtConstants.netY);
+    canvas.drawLine(
+      Offset(netX, mapZ(0.0)),
+      Offset(netX, mapZ(CourtConstants.netHeight)),
+      Paint()
+        ..color = AppColors.courtGreen
+        ..strokeWidth = 2.6,
+    );
+
+    for (final seg in segments) {
+      final pts = seg.trajectory3D?.points3D;
+      if (pts == null || pts.length < 2) continue;
+      final col = seg.hitter == PlayerSide.upper
+          ? AppColors.upperPlayerRed
+          : AppColors.lowerPlayerBlue;
+      final path = Path()..moveTo(mapX(pts.first.y), mapZ(pts.first.z));
+      for (var i = 1; i < pts.length; i++) {
+        path.lineTo(mapX(pts[i].y), mapZ(pts[i].z));
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = col.withValues(alpha: 0.78)
+          ..strokeWidth = 1.8
+          ..style = PaintingStyle.stroke,
+      );
+      canvas.drawCircle(
+        Offset(mapX(pts.first.y), mapZ(pts.first.z)),
+        2.8,
+        Paint()..color = col,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SideElevationProfilePainter oldDelegate) =>
+      oldDelegate.segments != segments;
+}
+
+class _StrokeBiomechanicsBody extends StatelessWidget {
+  const _StrokeBiomechanicsBody({
+    required this.upper,
+    required this.lower,
+    required this.strings,
+  });
+
+  final PlayerBiomechanicsSummary upper;
+  final PlayerBiomechanicsSummary lower;
+  final AppStrings strings;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasData = upper.sampleCount > 0 || lower.sampleCount > 0;
+    if (!hasData) {
+      return Text(
+        strings.t('tactical_no_data'),
+        style: const TextStyle(color: Colors.white60, fontSize: 12),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _ScoreTile(
+                label: '${strings.t('upper_player')} · ${strings.t('v105_bio_score')}',
+                score: upper.avgOverallScore,
+                color: AppColors.upperPlayerRed,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _ScoreTile(
+                label: '${strings.t('lower_player')} · ${strings.t('v105_bio_score')}',
+                score: lower.avgOverallScore,
+                color: AppColors.lowerPlayerBlue,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (upper.avgElbowExtensionDeg > 0 || lower.avgElbowExtensionDeg > 0) ...[
+          _DualMetricBar(
+            label: strings.t('v105_elbow_angle'),
+            upperValue: upper.avgElbowExtensionDeg,
+            lowerValue: lower.avgElbowExtensionDeg,
+            maxScale: 180.0,
+            upperText: upper.avgElbowExtensionDeg > 0
+                ? '${upper.avgElbowExtensionDeg.round()}°'
+                : '--',
+            lowerText: lower.avgElbowExtensionDeg > 0
+                ? '${lower.avgElbowExtensionDeg.round()}°'
+                : '--',
+            upperLabel: strings.t('upper_player'),
+            lowerLabel: strings.t('lower_player'),
+          ),
+          const SizedBox(height: 8),
+        ],
+        _DualMetricBar(
+          label: strings.t('v105_contact_height'),
+          upperValue: upper.avgContactHeightRatio,
+          lowerValue: lower.avgContactHeightRatio,
+          maxScale: 1.5,
+          upperText: upper.avgContactHeightRatio > 0
+              ? '${upper.avgContactHeightRatio.toStringAsFixed(2)}x'
+              : '--',
+          lowerText: lower.avgContactHeightRatio > 0
+              ? '${lower.avgContactHeightRatio.toStringAsFixed(2)}x'
+              : '--',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const SizedBox(height: 8),
+        _DualMetricBar(
+          label: strings.t('v105_snap_vel'),
+          upperValue: upper.avgSnapAngularVelDegPerSec,
+          lowerValue: lower.avgSnapAngularVelDegPerSec,
+          maxScale: math.max(
+            600.0,
+            math.max(
+              upper.avgSnapAngularVelDegPerSec,
+              lower.avgSnapAngularVelDegPerSec,
+            ),
+          ),
+          upperText: upper.avgSnapAngularVelDegPerSec > 0
+              ? '${upper.avgSnapAngularVelDegPerSec.round()}°/s'
+              : '--',
+          lowerText: lower.avgSnapAngularVelDegPerSec > 0
+              ? '${lower.avgSnapAngularVelDegPerSec.round()}°/s'
+              : '--',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const SizedBox(height: 8),
+        _DualMetricBar(
+          label: strings.t('v105_prep_ratio'),
+          upperValue: upper.preparationReadyRatio,
+          lowerValue: lower.preparationReadyRatio,
+          maxScale: 1.0,
+          upperText: '${(upper.preparationReadyRatio * 100).round()}%',
+          lowerText: '${(lower.preparationReadyRatio * 100).round()}%',
+          upperLabel: strings.t('upper_player'),
+          lowerLabel: strings.t('lower_player'),
+        ),
+        const Divider(height: 18),
+        Text(
+          strings.t('v105_bio_advice'),
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        if (upper.sampleCount > 0)
+          _AdviceBanner(
+            playerLabel: strings.t('upper_player'),
+            color: AppColors.upperPlayerRed,
+            tips: upper.topTips.map((e) => strings.t(e.i18nKey)).toList(),
+          ),
+        if (lower.sampleCount > 0) ...[
+          const SizedBox(height: 6),
+          _AdviceBanner(
+            playerLabel: strings.t('lower_player'),
+            color: AppColors.lowerPlayerBlue,
+            tips: lower.topTips.map((e) => strings.t(e.i18nKey)).toList(),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _AdviceBanner extends StatelessWidget {
+  const _AdviceBanner({
+    required this.playerLabel,
+    required this.color,
+    required this.tips,
+  });
+
+  final String playerLabel;
+  final Color color;
+  final List<String> tips;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(8),
+        border: Border(left: BorderSide(color: color, width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            playerLabel,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 2),
+          for (final tip in tips)
+            Text(
+              '• $tip',
+              style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+            ),
+        ],
       ),
     );
   }

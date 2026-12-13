@@ -24,7 +24,7 @@ class HistoryRepositoryImpl implements HistoryRepository {
     final dbPath = await getDatabasesPath();
     _db = await openDatabase(
       p.join(dbPath, 'good_badminton_history.db'),
-      version: 4,
+      version: 5,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE analysis_history (
@@ -48,6 +48,7 @@ class HistoryRepositoryImpl implements HistoryRepository {
             hit_points_path TEXT,
             player_hit_positions_path TEXT,
             shuttle_speed_path TEXT,
+            shuttle_elevation_3d_path TEXT,
             shot_analytics_path TEXT,
             thumbnail_path TEXT,
             upper_total_distance REAL DEFAULT 0,
@@ -83,6 +84,13 @@ class HistoryRepositoryImpl implements HistoryRepository {
           try {
             await db.execute(
               'ALTER TABLE analysis_history ADD COLUMN shuttle_speed_path TEXT',
+            );
+          } catch (_) {}
+        }
+        if (oldVersion < 5) {
+          try {
+            await db.execute(
+              'ALTER TABLE analysis_history ADD COLUMN shuttle_elevation_3d_path TEXT',
             );
           } catch (_) {}
         }

@@ -591,6 +591,124 @@ class ChartPngExporter {
     return file;
   }
 
+  /// v1.05 导出 300 DPI 级别 3D 侧视飞行高度剖面 PNG（0–13.4m × 0–7m + 1.524m 球网立柱）。
+  static Future<File> exportSideElevation3DPng({
+    required String outputPath,
+    required ShotAnalyticsSummary analytics,
+    int width = 1400,
+    int height = 760,
+  }) async {
+    final canvas = _createCourtCanvas(width, height);
+    const padL = 100;
+    const padR = 50;
+    const padT = 84;
+    const padB = 90;
+    final plotW = width - padL - padR;
+    final plotH = height - padT - padB;
+
+    const maxY = CourtConstants.courtLength; // 13.4m
+    const maxZ = 7.0;
+
+    int pxX(double courtY) =>
+        padL + ((courtY.clamp(0.0, maxY) / maxY) * plotW).round();
+    int pxZ(double heightZ) =>
+        padT + ((1.0 - (heightZ.clamp(0.0, maxZ) / maxZ)) * plotH).round();
+
+    img.drawString(
+      canvas,
+      'RallyPaw 3D Shuttle Flight Elevation Profile (Side View)',
+      font: img.arial24,
+      x: padL,
+      y: 26,
+      color: img.ColorRgb8(240, 244, 248),
+    );
+
+    // 高度刻度网格线
+    final gridColor = img.ColorRgb8(46, 54, 62);
+    for (var hz = 0; hz <= 7; hz++) {
+      final py = pxZ(hz.toDouble());
+      img.drawLine(
+        canvas,
+        x1: padL,
+        y1: py,
+        x2: padL + plotW,
+        y2: py,
+        color: hz == 0 ? img.ColorRgb8(150, 160, 170) : gridColor,
+        thickness: hz == 0 ? 3 : 2,
+      );
+      img.drawString(
+        canvas,
+        '${hz}m',
+        font: img.arial24,
+        x: math.max(16, padL - 62),
+        y: py - 12,
+        color: img.ColorRgb8(168, 178, 190),
+      );
+    }
+
+    // 关键纵向标记：底线 / 发球线 / 球网
+    final netPxX = pxX(CourtConstants.netY);
+    final netTopPxY = pxZ(CourtConstants.netHeight);
+    img.drawLine(
+      canvas,
+      x1: netPxX,
+      y1: pxZ(0.0),
+      x2: netPxX,
+      y2: netTopPxY,
+      color: img.ColorRgb8(0, 230, 118),
+      thickness: 6,
+    );
+    img.drawString(
+      canvas,
+      'NET 1.524m',
+      font: img.arial14,
+      x: netPxX - 38,
+      y: netTopPxY - 22,
+      color: img.ColorRgb8(0, 230, 118),
+    );
+
+    final upperColor = img.ColorRgb8(255, 99, 99);
+    final lowerColor = img.ColorRgb8(99, 198, 255);
+    for (final seg in analytics.trajectories) {
+      final t3d = seg.trajectory3D;
+      if (t3d == null || t3d.points3D.length < 2) continue;
+      final col = seg.hitter == PlayerSide.upper ? upperColor : lowerColor;
+      final pts = t3d.points3D;
+      for (var i = 0; i < pts.length - 1; i++) {
+        img.drawLine(
+          canvas,
+          x1: pxX(pts[i].y),
+          y1: pxZ(pts[i].z),
+          x2: pxX(pts[i + 1].y),
+          y2: pxZ(pts[i + 1].z),
+          color: col,
+          thickness: 3,
+        );
+      }
+      img.fillCircle(
+        canvas,
+        x: pxX(pts.first.y),
+        y: pxZ(pts.first.z),
+        radius: 6,
+        color: col,
+      );
+    }
+
+    img.drawString(
+      canvas,
+      'Upper Half (0m)                         Net (6.7m)                         Lower Half (13.4m)',
+      font: img.arial24,
+      x: padL,
+      y: height - 52,
+      color: img.ColorRgb8(170, 180, 190),
+    );
+
+    final file = File(outputPath);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(img.encodePng(canvas), flush: true);
+    return file;
+  }
+
   static img.Image _createCourtCanvas(int width, int height) {
     final canvas = img.Image(width: width, height: height);
     img.fill(canvas, color: img.ColorRgb8(26, 26, 26));
