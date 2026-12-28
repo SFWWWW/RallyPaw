@@ -171,6 +171,60 @@ void main() {
       expect(poses.first.footCentroid!.x, closeTo(640, 2));
     });
 
+    test('decodes YOLO26-Pose NMS-free [1,300,57] tensor accurately', () {
+      final frame = FrameImage(
+        width: 1280,
+        height: 720,
+        bytes: Uint8List(1280 * 720 * 3),
+      );
+      final lb = TensorUtils.preprocessYoloLetterbox(frame);
+
+      final out = Float32List(300 * 57);
+      // Row 0: low-confidence detection (should be ignored)
+      out[0 * 57 + 4] = 0.10;
+      out[0 * 57 + 5] = 0.0;
+
+      // Row 1: non-person classId=1 with high score (should be ignored)
+      out[1 * 57 + 4] = 0.95;
+      out[1 * 57 + 5] = 1.0;
+
+      // Row 2: valid person classId=0 in letterbox [280,200,360,440]
+      final b2 = 2 * 57;
+      out[b2 + 0] = 280;
+      out[b2 + 1] = 200;
+      out[b2 + 2] = 360;
+      out[b2 + 3] = 440;
+      out[b2 + 4] = 0.91;
+      out[b2 + 5] = 0.0;
+      // Wrists 9, 10 and ankles 15, 16
+      out[b2 + 6 + 9 * 3] = 295;
+      out[b2 + 6 + 9 * 3 + 1] = 290;
+      out[b2 + 6 + 9 * 3 + 2] = 0.88;
+      out[b2 + 6 + 10 * 3] = 345;
+      out[b2 + 6 + 10 * 3 + 1] = 280;
+      out[b2 + 6 + 10 * 3 + 2] = 0.92;
+      out[b2 + 6 + 15 * 3] = 310;
+      out[b2 + 6 + 15 * 3 + 1] = 360;
+      out[b2 + 6 + 15 * 3 + 2] = 0.96;
+      out[b2 + 6 + 16 * 3] = 330;
+      out[b2 + 6 + 16 * 3 + 1] = 360;
+      out[b2 + 6 + 16 * 3 + 2] = 0.94;
+
+      final poses = TensorUtils.decodeYoloPoseOutput(
+        output: out,
+        shape: const [1, 300, 57],
+        letterbox: lb,
+      );
+      expect(poses.length, 1);
+      expect(poses.first.score, closeTo(0.91, 1e-4));
+      expect(poses.first.bbox, isNotNull);
+      expect(poses.first.bbox!.x1, closeTo(560, 2));
+      expect(poses.first.bbox!.x2, closeTo(720, 2));
+      expect(poses.first.footCentroid, isNotNull);
+      expect(poses.first.footCentroid!.x, closeTo(640, 2));
+      expect(poses.first.keypoints[10].x, closeTo(690, 2));
+    });
+
     test('decodes RTMPose SimCC output accurately', () {
       const kps = 17;
       const bx = 384;
@@ -401,11 +455,11 @@ void main() {
 
   group('Real ONNX Model & Court Auto-Detection Integration', () {
     test(
-      'runs real yolo11n-pose.onnx, yolo11s-ball.onnx & CourtAutoDetector on demo.png',
+      'runs real yolo26n-pose.onnx, yolo11s-ball.onnx & CourtAutoDetector on demo.png',
       timeout: const Timeout(Duration(seconds: 90)),
       () async {
       final demoImgFile = File(r'D:\AI\Good-Badminton-main\templates\demo.png');
-      final poseModel = File('assets/models/yolo11n-pose.onnx');
+      final poseModel = File('assets/models/yolo26n-pose.onnx');
       final ballModel = File('assets/models/yolo11s-ball.onnx');
       if (!demoImgFile.existsSync() || !poseModel.existsSync() || !ballModel.existsSync()) {
         markTestSkipped('Local demo.png or ONNX weights not found in workspace');
@@ -437,8 +491,9 @@ void main() {
       );
       final poseRes = await poseDetector.detect(frame, roi: courtRes.roi);
       // ignore: avoid_print
-      print('[Bench] YoloPoseDetector (real ONNX): ${sw.elapsedMilliseconds}ms, poses=${poseRes.poses.length}');
-      expect(poseRes.poses, isNotEmpty, reason: 'YOLO11-Pose should detect players in demo.png');
+      print('[Bench] YoloPoseDetector (${poseDetector.name}): ${sw.elapsedMilliseconds}ms, poses=${poseRes.poses.length}');
+      expect(poseRes.poses.length, greaterThanOrEqualTo(2),
+          reason: 'YOLO26-Pose should detect both players in demo.png');
       await poseDetector.dispose();
 
       // 3. 真实 ONNX 羽毛球推理验证（至少完整前向无报错）

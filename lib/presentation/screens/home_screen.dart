@@ -98,7 +98,7 @@ class HomeScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'YOLO11-Pose / RTMPose + YOLO11-Ball · ONNX',
+                            'YOLO26-Pose / RTMPose + YOLO11-Ball · ONNX',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall

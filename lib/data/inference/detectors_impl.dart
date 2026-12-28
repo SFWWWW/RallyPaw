@@ -7,22 +7,26 @@ import '../../domain/models/pose_models.dart';
 import 'android_onnx_session.dart';
 import 'tensor_utils.dart';
 
-/// YOLO11-Pose 姿态检测器（images [1,3,640,640] -> output0 [1,56,8400]）。
+/// YOLO-Pose 姿态检测器：自动兼容 YOLO26 NMS-Free [1,300,57] 与 YOLO11 [1,56,8400]。
 class YoloPoseDetector implements PoseDetector {
   YoloPoseDetector({
     required this.modelPath,
     required this.session,
     this.provider = ExecutionProviderPreference.auto,
     this.boxConfThreshold = 0.25,
+    this.inputSize = 640,
   });
 
   final String modelPath;
   final OnnxSession session;
   final ExecutionProviderPreference provider;
   final double boxConfThreshold;
+  final int inputSize;
 
   @override
-  String get name => 'YOLO11-Pose (${session.backendName})';
+  String get name => modelPath.toLowerCase().contains('yolo26')
+      ? 'YOLO26-Pose (${session.backendName})'
+      : 'YOLO-Pose (${session.backendName})';
 
   @override
   Future<void> initialize() async {
@@ -53,8 +57,8 @@ class YoloPoseDetector implements PoseDetector {
     final (crop, offsetX, offsetY) = TensorUtils.cropRoi(image, roi);
     final lb = TensorUtils.preprocessYoloLetterbox(
       crop,
-      targetWidth: 640,
-      targetHeight: 640,
+      targetWidth: inputSize,
+      targetHeight: inputSize,
       bgrOrder: false,
       normalize01: true,
     );
@@ -62,7 +66,7 @@ class YoloPoseDetector implements PoseDetector {
     final outputs = await session.run({
       'images': TensorData(
         name: 'images',
-        shape: const [1, 3, 640, 640],
+        shape: [1, 3, inputSize, inputSize],
         floatData: lb.nchwData,
       ),
     });

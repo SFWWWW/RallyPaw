@@ -16,8 +16,8 @@
 
 - **On-Device AI Pose & Shuttlecock Tracking**:
   - Integrates `onnxruntime-android` (ARM NEON + NNAPI) alongside a cross-platform C++ FFI core;
-  - Supports **YOLO11-Pose / RTMPose / RTMO** 17-keypoint human pose estimation and **YOLO11-Ball** shuttlecock trajectory tracking;
-  - Hybrid model delivery: **Plan A bundled offline models** (`yolo11n-pose.onnx` + `yolo11s-ball.onnx`) out of the box + **Plan B remote on-demand download with MD5 verification** reserved in `manifest.json`.
+  - Supports **YOLO26-Pose (NMS-Free) / YOLO11-Pose / RTMPose / RTMO** 17-keypoint human pose estimation and **YOLO11-Ball** shuttlecock trajectory tracking;
+  - Hybrid model delivery: **Plan A bundled offline models** (`yolo26n-pose.onnx` + `yolo11s-ball.onnx`) out of the box + **Plan B remote on-demand download with MD5 verification** reserved in `manifest.json`.
 - **Automatic Court Detection & Homography Mapping**:
   - 8-DoF bidirectional homography mapping to standard badminton court coordinates (`6.10m × 13.40m`);
   - HSV green-court segmentation + white/yellow line mask + Hough line detection + 13-feature geometric & distance-field scoring;
@@ -49,6 +49,9 @@
 - **🌐 v1.0.5 Monocular 3D Trajectory & Offline Stroke Biomechanics**:
   - **MonoTrack 3D Physics Solver**: Implicitly decomposes focal length & camera extrinsics from the existing 4 court corners (zero extra calibration) and runs RK4 aerodynamic drag optimization to recover **3D initial velocity fusion**, **net clearance (cm)**, **apex height (m)**, and **smash launch angle (°)**, plus an interactive side-elevation 3D profile tab and 300 DPI `shuttle_3d_elevation.png` export;
   - **SmashMaster AI Offline Biomechanics Checkup**: Samples the 17-keypoint strike window on-device (with fallback for legacy history entries) to evaluate **elbow extension angle**, **relative contact height ratio**, **peak forearm snap velocity**, and **early preparation / torso rotation**, scoring 0–100 with trilingual coaching tips.
+- **🚀 v1.0.6 YOLO26n-pose (NMS-Free) Pose Backbone Upgrade**:
+  - Replaced bundled `yolo11n-pose.onnx` with edge-native **NMS-Free / DFL-Free `yolo26n-pose.onnx`** (`opset=17`, `ir_version=8`, `[1, 300, 57]` output), eliminating manual NMS post-processing overhead and speeding up on-device CPU inference;
+  - Upgraded both Dart and Android Kotlin zero-copy pose decoders to auto-dispatch between YOLO26 `[1, N, 57]` and legacy YOLO11 `[1, 56, N]`, with dynamic ONNX input dimension inspection and buffer allocation.
 - **Extensible Architecture & Localization**:
   - Unified `FrameStreamSource` abstraction with `RealtimeCameraStreamSource` ready for future live camera analysis;
   - Runtime hot-switchable **Chinese / English / Japanese** UI & charts, Material 3 Dark/Light/System themes.
@@ -62,9 +65,9 @@
 - **v1.0.2**: **Shuttlecock Landing & Trajectory Chart**, **Shot Hit-Point Distribution Chart**, and **Player Position at Hit Moment Chart**, plus 300 DPI PNG exports, `shot_analytics.json`, and Android Release R8 ProGuard keep rules.
 - **v1.0.3**: **9-Grid Landing Zone Analysis**, **Avg Movement Distance per Shot**, **Movement-to-Shot Efficiency Comparison**, and **8-Class Shot Classification (with Serve Zones 1–5)**.
 - **v1.0.4**: **Shuttlecock Initial Launch Speed Measurement**, **Two-Phase Exact Video Shot Speed Box**, **Canvas Inspector Playback & Shot Quick-Jump**, **Collapsible Accordion Stats Tabs**, and **Double-Tap Court Corner Arrow-Key Nudge**.
-- **v1.0.5 (Current)**: Distilled **MonoTrack** monocular 3D trajectory solver (net clearance, apex height, smash launch angle, side-elevation 3D profile) and **SmashMaster AI** offline 17-keypoint stroke biomechanics checkup (elbow extension, contact height ratio, snap velocity, preparation rate & coaching tips).
-- **v1.0.6 (Planned)**: Upgrade pose backbone to **YOLO26n-pose** (NMS-Free `[1,300,57]`, DFL-free mobile acceleration).
-- **v1.1.0 (Planned)**: Custom lightweight **TrackNet-Mobile** shuttle tracker, zero-copy live camera pipeline (with pose-free focus mode), and BWF auto-scoring scoreboard.
+- **v1.0.5**: Distilled **MonoTrack** monocular 3D trajectory solver (net clearance, apex height, smash launch angle, side-elevation 3D profile) and **SmashMaster AI** offline 17-keypoint stroke biomechanics checkup (elbow extension, contact height ratio, snap velocity, preparation rate & coaching tips).
+- **v1.0.6 (Current)**: Upgraded pose backbone to **YOLO26n-pose** (native NMS-Free `[1,300,57]`, DFL-free mobile acceleration) replacing `yolo11n-pose.onnx`, with dual-format decoders and dynamic input shape support.
+- **v1.1.0 (Major Overhaul Planned)**: Redesigned PC client & brand-new cross-platform frontend UI, revised common data/sync protocol, multi-device interconnected analysis, and account system (TrackNet-Mobile & live camera scoreboard deferred to later milestones).
 
 ---
 

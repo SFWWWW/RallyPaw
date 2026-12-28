@@ -37,7 +37,8 @@ class LetterboxTensor {
 
 /// 统一张量前后处理工具（1:1 匹配实测 ONNX 输入输出形状）：
 /// - YOLO11-Ball: images [1,3,640,640] -> output0 [1,5,8400]
-/// - YOLO11-Pose: images [1,3,640,640] -> output0 [1,56,8400]
+/// - YOLO26-Pose (NMS-Free): images [1,3,H,W] -> output0 [1,300,57]
+/// - YOLO11-Pose (Legacy): images [1,3,640,640] -> output0 [1,56,8400]
 /// - RTMPose SimCC: input [1,3,256,192] -> simcc_x [1,17,384], simcc_y [1,17,512]
 /// - RTMO: input [1,3,640,640] -> dets [1,N,5], keypoints [1,N,17,3]
 class TensorUtils {
@@ -204,7 +205,9 @@ class TensorUtils {
     return _nmsBalls(candidates, iouThreshold: 0.45);
   }
 
-  /// 解码 YOLO11-Pose 输出张量 [1, 56, N]（cx, cy, w, h, conf, 17*(x, y, s)）。
+  /// 解码 YOLO Pose 输出张量（自动兼容两种格式）：
+  /// 1) YOLO26 NMS-Free: [1, N, 57] -> (x1, y1, x2, y2, score, classId, 17*(x, y, s))
+  /// 2) Legacy YOLO11:   [1, 56, N] -> (cx, cy, w, h, conf, 17*(x, y, s)) + NMS
   static List<PlayerPose> decodeYoloPoseOutput({
     required Float32List output,
     required List<int> shape,
@@ -215,6 +218,43 @@ class TensorUtils {
     double keypointConfThreshold = 0.5,
   }) {
     if (shape.length < 3) return const [];
+
+    // Branch 1: YOLO26 NMS-Free [1, N, 57]
+    if (shape[2] == 57) {
+      final maxDets = shape[1];
+      if (maxDets <= 0) return const [];
+      final poses = <PlayerPose>[];
+      for (var i = 0; i < maxDets; i++) {
+        final base = i * 57;
+        final boxConf = output[base + 4];
+        if (boxConf < boxConfThreshold) continue;
+        final classId = output[base + 5].round();
+        if (classId != 0) continue; // COCO person class = 0
+
+        final tl = letterbox.mapToOriginal(output[base + 0], output[base + 1],
+            offsetX: offsetX, offsetY: offsetY);
+        final br = letterbox.mapToOriginal(output[base + 2], output[base + 3],
+            offsetX: offsetX, offsetY: offsetY);
+
+        final kps = _decodeKeypoints(
+          letterbox: letterbox,
+          offsetX: offsetX,
+          offsetY: offsetY,
+          keypointConfThreshold: keypointConfThreshold,
+          coordAt: (k, comp) => output[base + 6 + k * 3 + comp],
+        );
+
+        poses.add(PlayerPose(
+          keypoints: kps,
+          score: boxConf,
+          bbox: Rect2D(x1: tl.x, y1: tl.y, x2: br.x, y2: br.y),
+        ));
+      }
+      poses.sort((a, b) => b.score.compareTo(a.score));
+      return poses;
+    }
+
+    // Branch 2: Legacy YOLO11 [1, 56, N]
     final channels = shape[1];
     final anchors = shape[2];
     if (channels < 56 || anchors <= 0) return const [];
@@ -234,16 +274,13 @@ class TensorUtils {
       final br = letterbox.mapToOriginal(cx + bw / 2, cy + bh / 2,
           offsetX: offsetX, offsetY: offsetY);
 
-      final kps = List<Keypoint>.generate(17, (k) {
-        final kx = output[(5 + k * 3) * anchors + i];
-        final ky = output[(5 + k * 3 + 1) * anchors + i];
-        final ks = output[(5 + k * 3 + 2) * anchors + i];
-        if (ks < keypointConfThreshold) {
-          return Keypoint(x: 0, y: 0, score: ks);
-        }
-        final pt = letterbox.mapToOriginal(kx, ky, offsetX: offsetX, offsetY: offsetY);
-        return Keypoint(x: pt.x, y: pt.y, score: ks);
-      });
+      final kps = _decodeKeypoints(
+        letterbox: letterbox,
+        offsetX: offsetX,
+        offsetY: offsetY,
+        keypointConfThreshold: keypointConfThreshold,
+        coordAt: (k, comp) => output[(5 + k * 3 + comp) * anchors + i],
+      );
 
       rawPoses.add(PlayerPose(
         keypoints: kps,
@@ -253,6 +290,25 @@ class TensorUtils {
     }
 
     return _nmsPoses(rawPoses, iouThreshold: 0.45);
+  }
+
+  static List<Keypoint> _decodeKeypoints({
+    required LetterboxTensor letterbox,
+    required double offsetX,
+    required double offsetY,
+    required double keypointConfThreshold,
+    required double Function(int kptIndex, int component) coordAt,
+  }) {
+    return List<Keypoint>.generate(17, (k) {
+      final kx = coordAt(k, 0);
+      final ky = coordAt(k, 1);
+      final ks = coordAt(k, 2);
+      if (ks < keypointConfThreshold) {
+        return Keypoint(x: 0, y: 0, score: ks);
+      }
+      final pt = letterbox.mapToOriginal(kx, ky, offsetX: offsetX, offsetY: offsetY);
+      return Keypoint(x: pt.x, y: pt.y, score: ks);
+    });
   }
 
   /// 解码 RTMPose SimCC 输出 [1, 17, 384] / [1, 17, 512]（simcc_split_ratio = 2.0）。

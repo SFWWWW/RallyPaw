@@ -22,7 +22,7 @@
     },
     {
       "id": "yolo-pose_lightweight_pose",
-      "fileName": "yolo11n-pose.onnx",
+      "fileName": "yolo26n-pose.onnx",
       "type": "pose",
       "tier": "lightweight",
       "family": "yolo-pose",
@@ -32,11 +32,11 @@
         640,
         640
       ],
-      "sizeBytes": 11810662,
-      "md5": "9e0807244d2c3538453d121b609a1a5d",
+      "sizeBytes": 12075792,
+      "md5": "7c135c93cf01191d69d4716f6581506a",
       "bundled": true,
-      "assetPath": "assets/models/yolo11n-pose.onnx",
-      "downloadUrl": "https://github.com/yo-WASSUP/Good-Badminton/releases/latest/download/yolo11n-pose.onnx"
+      "assetPath": "assets/models/yolo26n-pose.onnx",
+      "downloadUrl": "https://github.com/SFWWWW/RallyPaw/releases/latest/download/yolo26n-pose.onnx"
     },
     {
       "id": "rtmpose_balanced_person_det",

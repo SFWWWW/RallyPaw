@@ -2,7 +2,7 @@ import '../../core/i18n/app_strings.dart';
 
 /// 支持的姿态模型后端家族（对标需求文档 2.1.1）。
 enum PoseModelFamily {
-  yoloPose('yolo-pose', 'YOLO11 Pose'),
+  yoloPose('yolo-pose', 'YOLO26 Pose'),
   rtmpose('rtmpose', 'RTMPose (Two-Stage)'),
   rtmo('rtmo', 'RTMO (One-Stage)');
 

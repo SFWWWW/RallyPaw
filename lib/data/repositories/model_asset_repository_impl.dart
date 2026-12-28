@@ -10,7 +10,7 @@ import '../../platform/path_provider.dart';
 import '../../domain/interfaces/model_asset_repository.dart';
 
 /// 混合模型资产仓库实现：
-/// - 方案 A（当前默认）：随 App 打包 `yolo11n-pose.onnx` & `yolo11s-ball.onnx`，
+/// - 方案 A（当前默认）：随 App 打包 `yolo26n-pose.onnx` & `yolo11s-ball.onnx`，
 ///   首次调用时自动从 Flutter AssetBundle 解压至应用文档目录供 ONNX Runtime 读取；
 /// - 方案 B（完整预留）：支持从 `manifest.json` 中的 `downloadUrl` 流式下载
 ///   RTMPose / RTMO / Performance 模型并进行 MD5 完整性校验。

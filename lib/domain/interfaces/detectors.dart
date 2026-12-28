@@ -4,7 +4,7 @@ import '../models/frame_data.dart';
 import '../models/point2d.dart';
 import '../models/pose_models.dart';
 
-/// 球员姿态检测器接口（支持 YOLO11-Pose / RTMPose / RTMO）。
+/// 球员姿态检测器接口（支持 YOLO26-Pose / YOLO11-Pose / RTMPose / RTMO）。
 abstract class PoseDetector {
   String get name;
   Future<void> initialize();

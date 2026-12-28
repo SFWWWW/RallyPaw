@@ -98,7 +98,7 @@ class AndroidOnnxSession implements OnnxSession {
     );
   }
 
-  /// 零拷贝原生 YOLO11-Pose 推理（直接读取原生解码器缓存帧）。
+  /// 零拷贝原生 YOLO26-Pose / YOLO-Pose 推理（直接读取原生解码器缓存帧）。
   Future<PoseDetectionResult> runYoloPoseOnCachedFrame({
     Rect2D? roi,
     double boxConfThreshold = 0.25,
