@@ -50,3 +50,19 @@ app.*.map.json
 *.aab
 device_debug_screenshot.png
 debug_home_screen.png
+
+# RallyPaw v1.1.0 Rust Core & Python PC Engine
+/core/target/
+*.so
+*.pyd
+.venv/
+/engine/.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.rallypaw_cache/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+

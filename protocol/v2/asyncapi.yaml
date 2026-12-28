@@ -1,0 +1,40 @@
+asyncapi: 3.0.0
+info:
+  title: RallyPaw PC Engine Realtime Stream & Job Progress API
+  version: 2.0.0
+  description: >
+    WebSocket event channels for job progress notifications and 10-15 Hz realtime vision streams
+    consumed by future UI workbenches and research plugins.
+channels:
+  jobProgress:
+    address: /ws/v2/jobs/{job_id}
+    parameters:
+      job_id:
+        description: Analysis job identifier
+    messages:
+      streamEvent:
+        $ref: "#/components/messages/StreamEvent"
+  visionStream:
+    address: /ws/v2/stream/{session_id}
+    parameters:
+      session_id:
+        description: Active or live session identifier
+    messages:
+      streamEvent:
+        $ref: "#/components/messages/StreamEvent"
+operations:
+  subscribeJobProgress:
+    action: receive
+    channel:
+      $ref: "#/channels/jobProgress"
+  subscribeVisionStream:
+    action: receive
+    channel:
+      $ref: "#/channels/visionStream"
+components:
+  messages:
+    StreamEvent:
+      name: StreamEvent
+      contentType: application/json
+      payload:
+        $ref: "./schemas/stream_event.schema.json"

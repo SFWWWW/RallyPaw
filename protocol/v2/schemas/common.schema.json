@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rallypaw.dev/schemas/v2/common.schema.json",
+  "title": "RallyPaw Protocol v2.0 Common Definitions",
+  "description": "Shared primitive types, geometry, keypoint schemas, clock sync models, nullable identity reservation, and namespaced plugin extensions for RallyPaw Protocol v2.0.",
+  "$defs": {
+    "Point2D": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "Point3D": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "BBoxXYXY": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number" }
+      ],
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "[x1, y1, x2, y2] in pixel coordinates."
+    },
+    "Keypoint": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number" },
+        { "type": "number" },
+        { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      ],
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "[x, y, confidence]"
+    },
+    "KeypointSchema": {
+      "type": "object",
+      "required": ["name", "num_keypoints", "names", "skeleton_edges"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "num_keypoints": { "type": "integer", "minimum": 1 },
+        "names": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "skeleton_edges": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "integer", "minimum": 0 },
+              { "type": "integer", "minimum": 0 }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "coordinate_space": {
+          "type": "string",
+          "enum": ["image_px", "normalized"],
+          "default": "image_px"
+        }
+      }
+    },
+    "ExtensionsMap": {
+      "type": "object",
+      "description": "Namespaced extension slots reserved for closed-source research plugins or downstream integrations.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_.-]{1,63}$"
+      },
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "IdentityMetadata": {
+      "type": "object",
+      "description": "Nullable reservation block for future multi-device account sync and conflict resolution.",
+      "additionalProperties": false,
+      "properties": {
+        "account_id": { "type": ["string", "null"], "default": null },
+        "project_id": { "type": ["string", "null"], "default": null },
+        "analysis_uuid": { "type": ["string", "null"], "default": null },
+        "source_device_id": { "type": ["string", "null"], "default": null },
+        "revision": { "type": "integer", "minimum": 0, "default": 0 },
+        "created_at": { "type": ["string", "null"], "format": "date-time", "default": null },
+        "updated_at": { "type": ["string", "null"], "format": "date-time", "default": null },
+        "deleted_at": { "type": ["string", "null"], "format": "date-time", "default": null }
+      }
+    },
+    "ClockSyncModel": {
+      "type": "object",
+      "description": "Linear clock alignment mapping camera/source microsecond timestamps to unified master host_ts_us = scale * src_ts_us + offset_us.",
+      "required": ["method", "scale", "offset_us"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["monotonic", "sync_led", "imu_xcorr", "ntp_4ts", "manual"]
+        },
+        "scale": { "type": "number", "exclusiveMinimum": 0.0 },
+        "offset_us": { "type": "number" },
+        "residual_ms": { "type": ["number", "null"], "minimum": 0.0 },
+        "matched_events": { "type": "integer", "minimum": 0, "default": 0 },
+        "reference_clock_id": { "type": ["string", "null"], "default": null }
+      }
+    },
+    "CourtSide": {
+      "type": "string",
+      "enum": ["upper", "lower", "unknown"]
+    },
+    "MatchFormat": {
+      "type": "string",
+      "enum": ["singles", "doubles", "drill", "unknown"]
+    },
+    "EntityKind": {
+      "type": "string",
+      "enum": ["player", "official", "unknown"]
+    },
+    "EntityRole": {
+      "type": "string",
+      "enum": [
+        "singles",
+        "doubles_front",
+        "doubles_back",
+        "partner",
+        "opponent_1",
+        "opponent_2",
+        "coach",
+        "unknown"
+      ]
+    },
+    "ShotType": {
+      "type": "string",
+      "enum": [
+        "serve_short",
+        "serve_deep",
+        "clear",
+        "drop",
+        "smash",
+        "drive",
+        "lift",
+        "net_shot",
+        "unknown"
+      ]
+    },
+    "CourtCalibration": {
+      "type": "object",
+      "required": ["corners"],
+      "additionalProperties": false,
+      "properties": {
+        "court_width_m": { "type": "number", "exclusiveMinimum": 0.0, "default": 6.10 },
+        "court_length_m": { "type": "number", "exclusiveMinimum": 0.0, "default": 13.40 },
+        "corners": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Point2D" },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Ordered court outer corners: [top_left, top_right, bottom_right, bottom_left]."
+        },
+        "roi_corners": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/Point2D" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "mid_height_px": { "type": ["integer", "null"] },
+        "image_to_court_h": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 9,
+          "maxItems": 9
+        },
+        "court_to_image_h": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 9,
+          "maxItems": 9
+        },
+        "camera_proj_3x4": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 12,
+          "maxItems": 12
+        },
+        "focal_length_px": { "type": ["number", "null"], "exclusiveMinimum": 0.0 },
+        "auto_detected": { "type": "boolean", "default": false },
+        "score": { "type": ["number", "null"] }
+      }
+    }
+  }
+}

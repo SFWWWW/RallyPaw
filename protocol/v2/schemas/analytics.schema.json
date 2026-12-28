@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rallypaw.dev/schemas/v2/analytics.schema.json",
+  "title": "RallyPaw Protocol v2.0 Tactical, 3D & Biomechanics Analytics",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "session_id",
+    "match_format",
+    "summary",
+    "rallies",
+    "hits",
+    "shots",
+    "landing_zones",
+    "entity_tactics",
+    "biomechanics"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "LandingZoneGrid": {
+      "type": "object",
+      "required": ["grid_counts", "grid_ratios", "spread_entropy", "in_singles_count", "in_doubles_count", "out_count"],
+      "additionalProperties": false,
+      "properties": {
+        "grid_counts": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "minItems": 9,
+          "maxItems": 9
+        },
+        "grid_ratios": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "minItems": 9,
+          "maxItems": 9
+        },
+        "spread_entropy": { "type": "number", "minimum": 0.0 },
+        "in_singles_count": { "type": "integer", "minimum": 0 },
+        "in_doubles_count": { "type": "integer", "minimum": 0 },
+        "out_count": { "type": "integer", "minimum": 0 },
+        "out_directions": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "Trajectory3DProfile": {
+      "type": "object",
+      "required": [
+        "points_3d",
+        "launch_speed_3d_kmh",
+        "launch_elevation_deg",
+        "apex_height_m",
+        "reprojection_error_px",
+        "estimated_drag_length_m"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "points_3d": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["x", "y", "z", "time_sec"],
+            "additionalProperties": false,
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "z": { "type": "number", "minimum": 0.0 },
+              "time_sec": { "type": "number", "minimum": 0.0 }
+            }
+          }
+        },
+        "launch_speed_3d_kmh": { "type": "number", "minimum": 0.0 },
+        "launch_elevation_deg": { "type": "number" },
+        "apex_height_m": { "type": "number", "minimum": 0.0 },
+        "net_clearance_m": { "type": ["number", "null"] },
+        "reprojection_error_px": { "type": "number", "minimum": 0.0 },
+        "estimated_drag_length_m": { "type": "number", "exclusiveMinimum": 0.0 }
+      }
+    }
+  },
+  "properties": {
+    "protocol_version": { "const": "2.0" },
+    "session_id": { "type": "string", "minLength": 1 },
+    "match_format": { "$ref": "common.schema.json#/$defs/MatchFormat" },
+    "summary": {
+      "type": "object",
+      "required": ["total_rallies", "total_hits", "total_shots"],
+      "additionalProperties": false,
+      "properties": {
+        "total_rallies": { "type": "integer", "minimum": 0 },
+        "total_hits": { "type": "integer", "minimum": 0 },
+        "total_shots": { "type": "integer", "minimum": 0 },
+        "overall_spread_entropy": { "type": "number", "minimum": 0.0 },
+        "avg_launch_speed_kmh": { "type": ["number", "null"] },
+        "max_launch_speed_kmh": { "type": ["number", "null"] },
+        "avg_net_clearance_m": { "type": ["number", "null"] },
+        "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+      }
+    },
+    "rallies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rally_id", "start_frame", "end_frame", "start_host_ts_us", "end_host_ts_us", "duration_sec", "hit_count"],
+        "additionalProperties": false,
+        "properties": {
+          "rally_id": { "type": "integer", "minimum": 0 },
+          "start_frame": { "type": "integer", "minimum": 0 },
+          "end_frame": { "type": "integer", "minimum": 0 },
+          "start_host_ts_us": { "type": "integer" },
+          "end_host_ts_us": { "type": "integer" },
+          "duration_sec": { "type": "number", "minimum": 0.0 },
+          "hit_count": { "type": "integer", "minimum": 0 },
+          "winner_side": { "$ref": "common.schema.json#/$defs/CourtSide" },
+          "entity_stats": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["distance_m", "avg_speed_mps", "max_speed_mps"],
+              "additionalProperties": false,
+              "properties": {
+                "distance_m": { "type": "number", "minimum": 0.0 },
+                "avg_speed_mps": { "type": "number", "minimum": 0.0 },
+                "max_speed_mps": { "type": "number", "minimum": 0.0 }
+              }
+            }
+          },
+          "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+        }
+      }
+    },
+    "hits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["shot_id", "frame_index", "host_ts_us", "camera_id", "hitter_entity_id", "hitter_side", "ball_image", "hit_court"],
+        "additionalProperties": false,
+        "properties": {
+          "shot_id": { "type": "string", "minLength": 1 },
+          "rally_id": { "type": ["integer", "null"] },
+          "frame_index": { "type": "integer", "minimum": 0 },
+          "host_ts_us": { "type": "integer" },
+          "camera_id": { "type": "string", "minLength": 1 },
+          "hitter_entity_id": { "type": "string", "minLength": 1 },
+          "hitter_side": { "$ref": "common.schema.json#/$defs/CourtSide" },
+          "ball_image": { "$ref": "common.schema.json#/$defs/Point2D" },
+          "hit_court": { "$ref": "common.schema.json#/$defs/Point2D" },
+          "player_positions": {
+            "type": "object",
+            "additionalProperties": { "$ref": "common.schema.json#/$defs/Point2D" }
+          },
+          "outbound_speed_px_s": { "type": "number", "minimum": 0.0 },
+          "direction_change_deg": { "type": "number", "minimum": 0.0 },
+          "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+        }
+      }
+    },
+    "shots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["shot_id", "start_frame", "end_frame", "start_host_ts_us", "end_host_ts_us", "hitter_entity_id", "hitter_side", "court_points"],
+        "additionalProperties": false,
+        "properties": {
+          "shot_id": { "type": "string", "minLength": 1 },
+          "rally_id": { "type": ["integer", "null"] },
+          "start_frame": { "type": "integer", "minimum": 0 },
+          "end_frame": { "type": "integer", "minimum": 0 },
+          "start_host_ts_us": { "type": "integer" },
+          "end_host_ts_us": { "type": "integer" },
+          "hitter_entity_id": { "type": "string", "minLength": 1 },
+          "hitter_side": { "$ref": "common.schema.json#/$defs/CourtSide" },
+          "shot_type": { "$ref": "common.schema.json#/$defs/ShotType" },
+          "serve_zone": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+          "is_cross_court": { "type": "boolean" },
+          "is_terminal": { "type": "boolean" },
+          "flight_duration_sec": { "type": "number", "minimum": 0.0 },
+          "court_distance_m": { "type": "number", "minimum": 0.0 },
+          "avg_court_speed_mps": { "type": "number", "minimum": 0.0 },
+          "arc_ratio": { "type": "number" },
+          "shot_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "estimated_launch_speed_kmh": { "type": ["number", "null"] },
+          "avg_flight_speed_kmh": { "type": ["number", "null"] },
+          "speed_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "court_points": {
+            "type": "array",
+            "items": { "$ref": "common.schema.json#/$defs/Point2D" }
+          },
+          "landing_point": {
+            "type": ["object", "null"],
+            "required": ["court", "target_half", "in_singles", "in_doubles", "is_terminal"],
+            "additionalProperties": false,
+            "properties": {
+              "court": { "$ref": "common.schema.json#/$defs/Point2D" },
+              "image": {
+                "oneOf": [
+                  { "$ref": "common.schema.json#/$defs/Point2D" },
+                  { "type": "null" }
+                ]
+              },
+              "target_half": { "$ref": "common.schema.json#/$defs/CourtSide" },
+              "in_singles": { "type": "boolean" },
+              "in_doubles": { "type": "boolean" },
+              "is_terminal": { "type": "boolean" }
+            }
+          },
+          "trajectory_3d": {
+            "oneOf": [
+              { "$ref": "#/$defs/Trajectory3DProfile" },
+              { "type": "null" }
+            ]
+          },
+          "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+        }
+      }
+    },
+    "landing_zones": {
+      "type": "object",
+      "required": ["overall", "upper_half", "lower_half"],
+      "additionalProperties": false,
+      "properties": {
+        "overall": { "$ref": "#/$defs/LandingZoneGrid" },
+        "upper_half": { "$ref": "#/$defs/LandingZoneGrid" },
+        "lower_half": { "$ref": "#/$defs/LandingZoneGrid" }
+      }
+    },
+    "entity_tactics": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["court_side", "efficiency_score", "shot_type_counts"],
+        "additionalProperties": false,
+        "properties": {
+          "court_side": { "$ref": "common.schema.json#/$defs/CourtSide" },
+          "avg_move_distance_m": { "type": "number", "minimum": 0.0 },
+          "efficiency_score": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+          "step_directness": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "arrival_quality": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "shot_type_counts": {
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "avg_launch_speed_kmh": { "type": ["number", "null"] },
+          "avg_net_clearance_m": { "type": ["number", "null"] },
+          "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+        }
+      }
+    },
+    "biomechanics": {
+      "type": "object",
+      "required": ["samples", "by_entity"],
+      "additionalProperties": false,
+      "properties": {
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["shot_id", "frame_index", "host_ts_us", "entity_id", "court_side", "overall_score", "used_full_keypoints"],
+            "additionalProperties": false,
+            "properties": {
+              "shot_id": { "type": "string", "minLength": 1 },
+              "frame_index": { "type": "integer", "minimum": 0 },
+              "host_ts_us": { "type": "integer" },
+              "entity_id": { "type": "string", "minLength": 1 },
+              "court_side": { "$ref": "common.schema.json#/$defs/CourtSide" },
+              "shot_type": { "$ref": "common.schema.json#/$defs/ShotType" },
+              "dominant_hand": { "type": "string", "enum": ["left", "right", "unknown"] },
+              "elbow_extension_deg": { "type": ["number", "null"] },
+              "contact_height_ratio": { "type": ["number", "null"] },
+              "forearm_snap_vel_deg_s": { "type": ["number", "null"] },
+              "torso_rotation_deg": { "type": ["number", "null"] },
+              "preparation_ready": { "type": "boolean" },
+              "overall_score": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+              "tips": { "type": "array", "items": { "type": "string" } },
+              "used_full_keypoints": { "type": "boolean" },
+              "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+            }
+          }
+        },
+        "by_entity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["sample_count", "avg_overall_score"],
+            "additionalProperties": false,
+            "properties": {
+              "sample_count": { "type": "integer", "minimum": 0 },
+              "avg_overall_score": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+              "avg_elbow_extension_deg": { "type": ["number", "null"] },
+              "avg_contact_height_ratio": { "type": ["number", "null"] },
+              "avg_forearm_snap_vel_deg_s": { "type": ["number", "null"] },
+              "preparation_ready_ratio": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+              "top_tips": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+  }
+}

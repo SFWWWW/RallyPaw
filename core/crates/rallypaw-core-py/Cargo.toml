@@ -1,0 +1,15 @@
+[package]
+name = "rallypaw-core-py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PyO3 Python bindings for rallypaw-core."
+
+[lib]
+name = "rallypaw_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.24", features = ["extension-module"] }
+rallypaw-core = { path = "../rallypaw-core" }
+serde_json = "1.0"

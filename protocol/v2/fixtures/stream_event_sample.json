@@ -1,0 +1,25 @@
+{
+  "protocol_version": "2.0",
+  "event_type": "vision_frame",
+  "seq": 42,
+  "session_id": "sess_doubles_multicam_001",
+  "job_id": "job_0001",
+  "camera_id": "cam_primary",
+  "host_ts_us": 1735327802000024,
+  "payload": {
+    "frame_index": 120,
+    "entities": [
+      {
+        "entity_id": "player_l1",
+        "court_side": "lower",
+        "x": 2.10,
+        "y": 9.10,
+        "vx": 0.40,
+        "vy": -1.20,
+        "elbow_deg": 154.2,
+        "preparation_ready": true
+      }
+    ],
+    "stroke_event": false
+  }
+}

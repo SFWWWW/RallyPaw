@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rallypaw.dev/schemas/v2/stream_event.schema.json",
+  "title": "RallyPaw Protocol v2.0 Realtime WebSocket Stream Event",
+  "description": "Low-latency (10-15 Hz) vision telemetry and job progress event envelope for UI workbenches and external research plugins.",
+  "type": "object",
+  "required": ["protocol_version", "event_type", "seq", "host_ts_us", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": { "const": "2.0" },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "job_progress",
+        "job_completed",
+        "job_failed",
+        "vision_frame",
+        "hit_detected",
+        "rally_state_changed",
+        "plugin_telemetry",
+        "heartbeat"
+      ]
+    },
+    "seq": { "type": "integer", "minimum": 0 },
+    "session_id": { "type": ["string", "null"], "default": null },
+    "job_id": { "type": ["string", "null"], "default": null },
+    "camera_id": { "type": ["string", "null"], "default": null },
+    "host_ts_us": { "type": "integer" },
+    "payload": { "type": "object" },
+    "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+  }
+}

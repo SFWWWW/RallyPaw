@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rallypaw.dev/schemas/v2/assets.schema.json",
+  "title": "RallyPaw Protocol v2.0 Logical Asset Manifest",
+  "description": "Decouples session artifacts from machine-specific absolute paths using content-addressed logical keys.",
+  "type": "object",
+  "required": ["protocol_version", "session_id", "assets"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": { "const": "2.0" },
+    "session_id": { "type": "string", "minLength": 1 },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["asset_id", "kind", "relative_key", "sha256", "size_bytes", "mime_type"],
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": { "type": "string", "minLength": 1 },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "source_video",
+              "proxy_video",
+              "annotated_video",
+              "frames_parquet",
+              "frames_jsonl",
+              "frames_hdf5",
+              "analytics_json",
+              "chart_png",
+              "thumbnail_jpg",
+              "plugin_artifact",
+              "other"
+            ]
+          },
+          "relative_key": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*\\.\\.).+$",
+            "description": "Relative POSIX key within the session bundle (never an absolute local path)."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "size_bytes": { "type": "integer", "minimum": 0 },
+          "mime_type": { "type": "string", "minLength": 1 },
+          "camera_id": { "type": ["string", "null"], "default": null },
+          "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+        }
+      }
+    },
+    "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+  }
+}

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "rallypaw-core"
+version = "1.1.0"
+requires-python = ">=3.11"
+description = "Rust shared deterministic geometry, 3D physics, clock sync, and Protocol v2.0 core for RallyPaw."
+
+[tool.maturin]
+module-name = "rallypaw_core"
+features = ["pyo3/extension-module"]
