@@ -362,7 +362,34 @@ def compute_session_analytics(
     camera_3d: rallypaw_core.MonocularCourtCamera | None = None,
     court_pixel_height: float = 360.0,
 ) -> AnalyticsV2:
-    """Compute complete Protocol v2.0 analytics across singles/doubles frames using Rust 3D solver."""
+    """Authoritative Step 2 analytics entrypoint delegating directly to Rust `rallypaw_core`."""
+    if not frames:
+        return AnalyticsV2(session_id=session_id, match_format=match_format)
+    frames_json = "[" + ",".join(f.model_dump_json() for f in frames) + "]"
+    analytics_json, rally_ids = rallypaw_core.compute_session_analytics_json(
+        session_id,
+        match_format,
+        frames_json,
+        float(fps),
+        mapper,
+        camera_3d,
+        float(court_pixel_height),
+    )
+    for f, rid in zip(frames, rally_ids):
+        f.rally_id = rid
+    return AnalyticsV2.model_validate_json(analytics_json)
+
+
+def compute_session_analytics_python(
+    session_id: str,
+    match_format: MatchFormat,
+    frames: list[FrameV2],
+    fps: float,
+    mapper: rallypaw_core.CourtMapper | None = None,
+    camera_3d: rallypaw_core.MonocularCourtCamera | None = None,
+    court_pixel_height: float = 360.0,
+) -> AnalyticsV2:
+    """Reference pure-Python implementation retained for Rust vs Python parity & benchmark tests."""
     if not frames:
         return AnalyticsV2(session_id=session_id, match_format=match_format)
 
@@ -443,15 +470,30 @@ def compute_session_analytics(
             }
             hitter_entity_id = "player_u1" if court_cur[1] < NET_Y_M else "player_l1"
             hitter_side: CourtSide = "upper" if court_cur[1] < NET_Y_M else "lower"
+            hit_court_corrected = court_cur
+
+            def _img_anchor(e: EntityV2) -> tuple[float, float] | None:
+                if e.keypoints and len(e.keypoints) >= 11:
+                    rw, lw = e.keypoints[10], e.keypoints[9]
+                    dr = _dist2d((rw[0], rw[1]), img_cur) if rw[2] >= 0.2 else 1e9
+                    dl = _dist2d((lw[0], lw[1]), img_cur) if lw[2] >= 0.2 else 1e9
+                    if dr <= dl and dr < 1e8:
+                        return (rw[0], rw[1])
+                    if dl < 1e8:
+                        return (lw[0], lw[1])
+                if e.bbox is not None:
+                    return (0.5 * (e.bbox[0] + e.bbox[2]), 0.3 * e.bbox[1] + 0.7 * e.bbox[3])
+                return e.foot_image
+
             if f_cur.entities:
                 closest = min(
                     f_cur.entities,
-                    key=lambda e: _dist2d(e.foot_court, court_cur)
-                    if e.foot_court is not None
-                    else 1e9,
+                    key=lambda e: _dist2d(a, img_cur) if (a := _img_anchor(e)) is not None else 1e9,
                 )
                 hitter_entity_id = closest.entity_id
                 hitter_side = closest.court_side if closest.court_side != "unknown" else hitter_side
+                if closest.foot_court is not None:
+                    hit_court_corrected = closest.foot_court
 
             turn_deg = 0.0
             out_speed_px = 0.0
@@ -474,7 +516,7 @@ def compute_session_analytics(
                 hitter_entity_id=hitter_entity_id,
                 hitter_side=hitter_side,
                 ball_image=img_cur,
-                hit_court=court_cur,
+                hit_court=hit_court_corrected,
                 player_positions=player_positions,
                 outbound_speed_px_s=out_speed_px,
                 direction_change_deg=turn_deg,
@@ -491,8 +533,10 @@ def compute_session_analytics(
             if end_i <= start_i:
                 continue
             seg_obs = r_obs[start_i : end_i + 1]
-            f_start, _, start_court = seg_obs[0]
-            f_end, end_img, end_court = seg_obs[-1]
+            f_start = seg_obs[0][0]
+            f_end, end_img, end_raw_court = seg_obs[-1]
+            start_court = hit_ev.hit_court
+            end_court = rally_hits[idx_h + 1].hit_court if not is_terminal else end_raw_court
 
             flight_sec = max((f_end.host_ts_us - f_start.host_ts_us) / 1_000_000.0, 0.0)
             court_dist = _dist2d(start_court, end_court)

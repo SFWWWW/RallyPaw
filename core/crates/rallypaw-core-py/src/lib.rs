@@ -2,10 +2,11 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use ::rallypaw_core::{
-    compute_expanded_roi, compute_four_timestamp_sync, detect_sync_led_pulses, fit_sync_alignment,
-    validate_assets_json, validate_frame_json, validate_manifest_json, CourtConstants,
-    CourtCorners, CourtMapper, MonoTrack3DSolver, MonocularCourtCamera, Observation2D, Point2D,
-    ShotType, SyncAlignmentModel,
+    compute_expanded_roi, compute_four_timestamp_sync, compute_session_analytics,
+    detect_sync_led_pulses, fit_sync_alignment, validate_assets_json, validate_frame_json,
+    validate_manifest_json, BallDetectionInput, CourtConstants, CourtCorners, CourtMapper, FrameV2,
+    MonoTrack3DSolver, MonocularCourtCamera, MultiEntityPlayerTracker, Observation2D, Point2D,
+    PoseDetectionInput, ShotType, ShuttlecockTracker, SyncAlignmentModel,
 };
 
 fn parse_shot_type(s: &str) -> ShotType {
@@ -297,13 +298,134 @@ fn py_validate_assets_json(raw: &str) -> PyResult<String> {
     serde_json::to_string(&a).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+#[pyclass(name = "RustMultiEntityPlayerTracker")]
+struct PyMultiEntityPlayerTracker {
+    inner: MultiEntityPlayerTracker,
+}
+
+#[pymethods]
+impl PyMultiEntityPlayerTracker {
+    #[new]
+    #[pyo3(signature = (mapper, match_format="singles", court_margin_m=0.85))]
+    fn new(mapper: &PyCourtMapper, match_format: &str, court_margin_m: f64) -> Self {
+        Self {
+            inner: MultiEntityPlayerTracker::new(mapper.inner.clone(), match_format, court_margin_m),
+        }
+    }
+
+    fn update_json(
+        &mut self,
+        poses_json: &str,
+        frame_index: u64,
+        host_ts_us: i64,
+    ) -> PyResult<String> {
+        let poses: Vec<PoseDetectionInput> = serde_json::from_str(poses_json)
+            .map_err(|e| PyValueError::new_err(format!("invalid poses_json: {e}")))?;
+        let entities = self.inner.update(&poses, frame_index, host_ts_us);
+        serde_json::to_string(&entities)
+            .map_err(|e| PyValueError::new_err(format!("serialize error: {e}")))
+    }
+}
+
+#[pyclass(name = "RustShuttlecockTracker")]
+struct PyShuttlecockTracker {
+    inner: ShuttlecockTracker,
+}
+
+#[pymethods]
+impl PyShuttlecockTracker {
+    #[new]
+    #[pyo3(signature = (mapper, max_jump_px=240.0, max_missing_frames=5))]
+    fn new(mapper: &PyCourtMapper, max_jump_px: f64, max_missing_frames: usize) -> Self {
+        Self {
+            inner: ShuttlecockTracker::new(mapper.inner.clone(), max_jump_px, max_missing_frames),
+        }
+    }
+
+    fn update_json(&mut self, balls_json: &str) -> PyResult<String> {
+        let balls: Vec<BallDetectionInput> = serde_json::from_str(balls_json)
+            .map_err(|e| PyValueError::new_err(format!("invalid balls_json: {e}")))?;
+        let shuttles = self.inner.update(&balls);
+        serde_json::to_string(&shuttles)
+            .map_err(|e| PyValueError::new_err(format!("serialize error: {e}")))
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (session_id, match_format, frames_json, fps, mapper=None, camera_3d=None, court_pixel_height=360.0))]
+#[allow(clippy::too_many_arguments)]
+fn compute_session_analytics_json(
+    session_id: &str,
+    match_format: &str,
+    frames_json: &str,
+    fps: f64,
+    mapper: Option<&PyCourtMapper>,
+    camera_3d: Option<&PyMonocularCourtCamera>,
+    court_pixel_height: f64,
+) -> PyResult<(String, Vec<Option<u64>>)> {
+    let mut frames: Vec<FrameV2> = serde_json::from_str(frames_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid frames_json: {e}")))?;
+    let analytics = compute_session_analytics(
+        session_id,
+        match_format,
+        &mut frames,
+        fps,
+        mapper.map(|m| &m.inner),
+        camera_3d.map(|c| &c.inner),
+        court_pixel_height,
+    );
+    let rally_ids: Vec<Option<u64>> = frames.iter().map(|f| f.rally_id).collect();
+    let analytics_json = serde_json::to_string(&analytics)
+        .map_err(|e| PyValueError::new_err(format!("serialize analytics failed: {e}")))?;
+    Ok((analytics_json, rally_ids))
+}
+
+#[pyfunction]
+#[pyo3(signature = (session_id, match_format, frames_json, fps, mapper=None, camera_3d=None, court_pixel_height=360.0, iterations=10))]
+#[allow(clippy::too_many_arguments)]
+fn benchmark_analytics_native_us(
+    session_id: &str,
+    match_format: &str,
+    frames_json: &str,
+    fps: f64,
+    mapper: Option<&PyCourtMapper>,
+    camera_3d: Option<&PyMonocularCourtCamera>,
+    court_pixel_height: f64,
+    iterations: usize,
+) -> PyResult<f64> {
+    let base_frames: Vec<FrameV2> = serde_json::from_str(frames_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid frames_json: {e}")))?;
+    let iters = iterations.max(1);
+    let mut times_us = Vec::with_capacity(iters);
+    for _ in 0..iters {
+        let mut cloned = base_frames.clone();
+        let t0 = std::time::Instant::now();
+        let _ = compute_session_analytics(
+            session_id,
+            match_format,
+            &mut cloned,
+            fps,
+            mapper.map(|m| &m.inner),
+            camera_3d.map(|c| &c.inner),
+            court_pixel_height,
+        );
+        times_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+    }
+    times_us.sort_by(|a, b| a.total_cmp(b));
+    Ok(times_us[times_us.len() / 2])
+}
+
 #[pymodule]
 fn rallypaw_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCourtMapper>()?;
     m.add_class::<PyMonocularCourtCamera>()?;
     m.add_class::<PySyncAlignmentModel>()?;
+    m.add_class::<PyMultiEntityPlayerTracker>()?;
+    m.add_class::<PyShuttlecockTracker>()?;
     m.add_function(wrap_pyfunction!(integrate_rk4, m)?)?;
     m.add_function(wrap_pyfunction!(solve_shot_3d, m)?)?;
+    m.add_function(wrap_pyfunction!(compute_session_analytics_json, m)?)?;
+    m.add_function(wrap_pyfunction!(benchmark_analytics_native_us, m)?)?;
     m.add_function(wrap_pyfunction!(py_compute_four_timestamp_sync, m)?)?;
     m.add_function(wrap_pyfunction!(py_detect_sync_led_pulses, m)?)?;
     m.add_function(wrap_pyfunction!(py_fit_sync_alignment, m)?)?;
