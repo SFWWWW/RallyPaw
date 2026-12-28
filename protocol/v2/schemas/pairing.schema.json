@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rallypaw.dev/schemas/v2/pairing.schema.json",
+  "title": "RallyPaw Protocol v2.0 Zero-Account LAN Pairing Contract",
+  "description": "Zero-account local network mDNS discovery, one-time pairing code exchange, and scoped bearer token contract.",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/DiscoveryAnnouncement" },
+    { "$ref": "#/$defs/PairingCodeCreated" },
+    { "$ref": "#/$defs/PairingClaimRequest" },
+    { "$ref": "#/$defs/PairingClaimResponse" }
+  ],
+  "$defs": {
+    "DiscoveryAnnouncement": {
+      "type": "object",
+      "required": ["protocol_version", "node_id", "node_name", "host", "port", "capabilities"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol_version": { "const": "2.0" },
+        "node_id": { "type": "string", "minLength": 1 },
+        "node_name": { "type": "string", "minLength": 1 },
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "gpu_name": { "type": ["string", "null"], "default": null },
+        "vram_mb": { "type": ["integer", "null"], "minimum": 0, "default": null },
+        "capabilities": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "auth_mode": {
+          "type": "string",
+          "enum": ["lan_pairing_token", "account_jwt"],
+          "default": "lan_pairing_token"
+        }
+      }
+    },
+    "PairingCodeCreated": {
+      "type": "object",
+      "required": ["protocol_version", "code", "expires_at", "node_id"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol_version": { "const": "2.0" },
+        "code": { "type": "string", "pattern": "^[0-9]{6}$" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "node_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "PairingClaimRequest": {
+      "type": "object",
+      "required": ["code", "client_device_id", "client_name"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string", "pattern": "^[0-9]{6}$" },
+        "client_device_id": { "type": "string", "minLength": 1 },
+        "client_name": { "type": "string", "minLength": 1 },
+        "platform": { "type": "string", "default": "unknown" }
+      }
+    },
+    "PairingClaimResponse": {
+      "type": "object",
+      "required": ["protocol_version", "access_token", "token_type", "node_id", "client_device_id", "expires_at"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol_version": { "const": "2.0" },
+        "access_token": { "type": "string", "minLength": 16 },
+        "token_type": { "const": "Bearer" },
+        "node_id": { "type": "string", "minLength": 1 },
+        "client_device_id": { "type": "string", "minLength": 1 },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

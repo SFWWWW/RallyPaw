@@ -1,0 +1,24 @@
+{
+  "protocol_version": "2.0",
+  "session_id": "sess_doubles_multicam_001",
+  "assets": [
+    {
+      "asset_id": "asset_video_primary",
+      "kind": "source_video",
+      "relative_key": "media/cam_primary.mp4",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size_bytes": 12451840,
+      "mime_type": "video/mp4",
+      "camera_id": "cam_primary"
+    },
+    {
+      "asset_id": "asset_frames_parquet",
+      "kind": "frames_parquet",
+      "relative_key": "frames.parquet",
+      "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "size_bytes": 1048576,
+      "mime_type": "application/vnd.apache.parquet",
+      "camera_id": "cam_primary"
+    }
+  ]
+}

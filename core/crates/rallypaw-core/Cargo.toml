@@ -1,0 +1,11 @@
+[package]
+name = "rallypaw-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic badminton court geometry, MonoTrack 3D RK4 physics, clock synchronization, and Protocol v2.0 validation core."
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"

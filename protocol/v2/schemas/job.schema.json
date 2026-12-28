@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rallypaw.dev/schemas/v2/job.schema.json",
+  "title": "RallyPaw Protocol v2.0 Analysis Job Contract",
+  "type": "object",
+  "required": ["protocol_version", "job_id", "mode", "status", "created_at", "config"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": { "const": "2.0" },
+    "job_id": { "type": "string", "minLength": 1 },
+    "session_id": { "type": ["string", "null"], "default": null },
+    "mode": {
+      "type": "string",
+      "enum": ["offline_video", "batch_video", "realtime_stream", "recompute_analytics"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "running", "completed", "failed", "canceled"]
+    },
+    "progress": { "type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.0 },
+    "stage": { "type": "string", "default": "queued" },
+    "frames_processed": { "type": "integer", "minimum": 0, "default": 0 },
+    "total_frames": { "type": ["integer", "null"], "minimum": 0, "default": null },
+    "created_at": { "type": "string", "format": "date-time" },
+    "started_at": { "type": ["string", "null"], "format": "date-time", "default": null },
+    "completed_at": { "type": ["string", "null"], "format": "date-time", "default": null },
+    "error": { "type": ["string", "null"], "default": null },
+    "identity": { "$ref": "common.schema.json#/$defs/IdentityMetadata" },
+    "config": {
+      "type": "object",
+      "required": ["match_format"],
+      "additionalProperties": false,
+      "properties": {
+        "match_format": { "$ref": "common.schema.json#/$defs/MatchFormat" },
+        "source_upload_id": { "type": ["string", "null"], "default": null },
+        "source_uri": { "type": ["string", "null"], "default": null },
+        "camera_id": { "type": "string", "default": "cam_primary" },
+        "corners": {
+          "type": ["array", "null"],
+          "items": { "$ref": "common.schema.json#/$defs/Point2D" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "frame_stride": { "type": "integer", "minimum": 1, "default": 1 },
+        "pose_interval": { "type": "integer", "minimum": 1, "default": 1 },
+        "frame_storage_format": {
+          "type": "string",
+          "enum": ["parquet", "jsonl", "jsonl.zst"],
+          "default": "parquet"
+        },
+        "render_annotated_video": { "type": "boolean", "default": false },
+        "vram_budget_mb": { "type": "integer", "minimum": 256, "default": 6144 },
+        "enabled_plugins": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "plugin_configs": {
+          "type": "object",
+          "additionalProperties": { "type": "object" },
+          "default": {}
+        },
+        "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+      }
+    },
+    "result_bundle_uri": { "type": ["string", "null"], "default": null },
+    "extensions": { "$ref": "common.schema.json#/$defs/ExtensionsMap" }
+  }
+}

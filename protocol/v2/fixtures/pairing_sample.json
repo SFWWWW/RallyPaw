@@ -1,0 +1,11 @@
+{
+  "protocol_version": "2.0",
+  "node_id": "node_rtx4070_01",
+  "node_name": "RallyPaw Workstation",
+  "host": "192.168.1.42",
+  "port": 8765,
+  "gpu_name": "NVIDIA GeForce RTX 4070 Laptop GPU",
+  "vram_mb": 8192,
+  "capabilities": ["onnx_cuda", "pyav_nvdec", "realtime_stream", "doubles_tracking"],
+  "auth_mode": "lan_pairing_token"
+}

@@ -1,0 +1,190 @@
+openapi: 3.1.0
+info:
+  title: RallyPaw PC Engine API
+  version: 2.0.0
+  description: >
+    Local & LAN compute node API for RallyPaw Protocol v2.0. Supports zero-account LAN pairing,
+    resumable chunked media uploads, async offline/batch/streaming job orchestration, session bundle
+    retrieval, plugin inspection, and Schema 1.0 migration.
+servers:
+  - url: http://127.0.0.1:8765
+    description: Local PC Engine
+components:
+  securitySchemes:
+    LanBearerAuth:
+      type: http
+      scheme: bearer
+      description: Local device bearer token minted via /api/v2/pairing/claim (or future account JWT).
+paths:
+  /api/v2/health:
+    get:
+      summary: Engine health, GPU/EP capabilities, and loaded plugins
+      responses:
+        "200":
+          description: Engine status snapshot
+  /api/v2/plugins:
+    get:
+      summary: List discovered RallyPaw plugins and their capabilities
+      responses:
+        "200":
+          description: Plugin registry listing
+  /api/v2/pairing/code:
+    post:
+      summary: Generate a one-time 6-digit LAN pairing code (localhost-only by default)
+      responses:
+        "200":
+          description: PairingCodeCreated payload
+  /api/v2/pairing/claim:
+    post:
+      summary: Exchange a 6-digit LAN pairing code for a scoped Bearer token
+      responses:
+        "200":
+          description: PairingClaimResponse payload
+        "401":
+          description: Invalid or expired pairing code
+  /api/v2/uploads:
+    post:
+      summary: Initialize a resumable chunked upload for a match video
+      security:
+        - LanBearerAuth: []
+      responses:
+        "200":
+          description: Upload session metadata
+  /api/v2/uploads/{upload_id}/chunks/{chunk_index}:
+    put:
+      summary: Upload a binary chunk (idempotent by chunk_index)
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: upload_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: chunk_index
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: Chunk receipt with byte count
+  /api/v2/uploads/{upload_id}/complete:
+    post:
+      summary: Assemble chunks and verify SHA-256 checksum
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: upload_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Completed upload asset descriptor
+  /api/v2/jobs:
+    post:
+      summary: Submit an offline, batch, or streaming analysis job
+      security:
+        - LanBearerAuth: []
+      responses:
+        "201":
+          description: Job created and queued
+    get:
+      summary: List analysis jobs persisted in SQLite
+      security:
+        - LanBearerAuth: []
+      responses:
+        "200":
+          description: Job array
+  /api/v2/jobs/{job_id}:
+    get:
+      summary: Get single job status and result bundle reference
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job record
+  /api/v2/jobs/{job_id}/cancel:
+    post:
+      summary: Request cancellation of a queued or running job
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated job state
+  /api/v2/sessions/{session_id}/manifest:
+    get:
+      summary: Fetch Protocol v2.0 manifest.json for a completed session
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session manifest
+  /api/v2/sessions/{session_id}/analytics:
+    get:
+      summary: Fetch Protocol v2.0 analytics.json for a completed session
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session analytics
+  /api/v2/sessions/{session_id}/assets:
+    get:
+      summary: Fetch Protocol v2.0 assets.json logical asset table
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Logical asset table
+  /api/v2/sessions/{session_id}/assets/{asset_id}:
+    get:
+      summary: Download a logical asset file by asset_id
+      security:
+        - LanBearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: asset_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Binary or JSON asset stream

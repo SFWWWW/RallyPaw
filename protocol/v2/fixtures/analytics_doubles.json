@@ -1,0 +1,168 @@
+{
+  "protocol_version": "2.0",
+  "session_id": "sess_doubles_multicam_001",
+  "match_format": "doubles",
+  "summary": {
+    "total_rallies": 1,
+    "total_hits": 2,
+    "total_shots": 1,
+    "overall_spread_entropy": 0.0,
+    "avg_launch_speed_kmh": 248.5,
+    "max_launch_speed_kmh": 248.5,
+    "avg_net_clearance_m": 0.34
+  },
+  "rallies": [
+    {
+      "rally_id": 1,
+      "start_frame": 100,
+      "end_frame": 260,
+      "start_host_ts_us": 1735327801666667,
+      "end_host_ts_us": 1735327804333333,
+      "duration_sec": 2.667,
+      "hit_count": 2,
+      "winner_side": "lower",
+      "entity_stats": {
+        "player_u1": { "distance_m": 4.2, "avg_speed_mps": 1.58, "max_speed_mps": 3.4 },
+        "player_l1": { "distance_m": 5.1, "avg_speed_mps": 1.91, "max_speed_mps": 4.1 }
+      }
+    }
+  ],
+  "hits": [
+    {
+      "shot_id": "shot_r1_001",
+      "rally_id": 1,
+      "frame_index": 120,
+      "host_ts_us": 1735327802000024,
+      "camera_id": "cam_primary",
+      "hitter_entity_id": "player_u1",
+      "hitter_side": "upper",
+      "ball_image": [870.0, 250.0],
+      "hit_court": [2.42, 4.18],
+      "player_positions": {
+        "player_u1": [2.25, 4.10],
+        "player_u2": [4.35, 2.30],
+        "player_l1": [2.10, 9.10],
+        "player_l2": [4.45, 11.40]
+      },
+      "outbound_speed_px_s": 1420.0,
+      "direction_change_deg": 132.4,
+      "confidence": 0.91
+    }
+  ],
+  "shots": [
+    {
+      "shot_id": "shot_r1_001",
+      "rally_id": 1,
+      "start_frame": 120,
+      "end_frame": 152,
+      "start_host_ts_us": 1735327802000024,
+      "end_host_ts_us": 1735327802533357,
+      "hitter_entity_id": "player_u1",
+      "hitter_side": "upper",
+      "shot_type": "smash",
+      "serve_zone": null,
+      "is_cross_court": true,
+      "is_terminal": false,
+      "flight_duration_sec": 0.533,
+      "court_distance_m": 7.62,
+      "avg_court_speed_mps": 14.3,
+      "arc_ratio": 0.08,
+      "shot_confidence": 0.89,
+      "estimated_launch_speed_kmh": 248.5,
+      "avg_flight_speed_kmh": 112.4,
+      "speed_confidence": 0.86,
+      "court_points": [[2.42, 4.18], [3.40, 6.70], [4.45, 11.40]],
+      "landing_point": {
+        "court": [4.45, 11.40],
+        "image": [1190.0, 888.0],
+        "target_half": "lower",
+        "in_singles": true,
+        "in_doubles": true,
+        "is_terminal": false
+      },
+      "trajectory_3d": {
+        "points_3d": [
+          { "x": 2.42, "y": 4.18, "z": 2.45, "time_sec": 0.0 },
+          { "x": 3.40, "y": 6.70, "z": 1.86, "time_sec": 0.18 },
+          { "x": 4.45, "y": 11.40, "z": 0.82, "time_sec": 0.533 }
+        ],
+        "launch_speed_3d_kmh": 248.5,
+        "launch_elevation_deg": -11.2,
+        "apex_height_m": 2.45,
+        "net_clearance_m": 0.34,
+        "reprojection_error_px": 2.1,
+        "estimated_drag_length_m": 4.6
+      }
+    }
+  ],
+  "landing_zones": {
+    "overall": {
+      "grid_counts": [0, 0, 0, 0, 0, 0, 0, 0, 1],
+      "grid_ratios": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+      "spread_entropy": 0.0,
+      "in_singles_count": 1,
+      "in_doubles_count": 1,
+      "out_count": 0
+    },
+    "upper_half": {
+      "grid_counts": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "grid_ratios": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      "spread_entropy": 0.0,
+      "in_singles_count": 0,
+      "in_doubles_count": 0,
+      "out_count": 0
+    },
+    "lower_half": {
+      "grid_counts": [0, 0, 0, 0, 0, 0, 0, 0, 1],
+      "grid_ratios": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+      "spread_entropy": 0.0,
+      "in_singles_count": 1,
+      "in_doubles_count": 1,
+      "out_count": 0
+    }
+  },
+  "entity_tactics": {
+    "player_u1": {
+      "court_side": "upper",
+      "avg_move_distance_m": 2.1,
+      "efficiency_score": 84.5,
+      "step_directness": 0.88,
+      "arrival_quality": 0.82,
+      "shot_type_counts": { "smash": 1 },
+      "avg_launch_speed_kmh": 248.5,
+      "avg_net_clearance_m": 0.34
+    }
+  },
+  "biomechanics": {
+    "samples": [
+      {
+        "shot_id": "shot_r1_001",
+        "frame_index": 120,
+        "host_ts_us": 1735327802000024,
+        "entity_id": "player_u1",
+        "court_side": "upper",
+        "shot_type": "smash",
+        "dominant_hand": "right",
+        "elbow_extension_deg": 162.5,
+        "contact_height_ratio": 1.24,
+        "forearm_snap_vel_deg_s": 1180.0,
+        "torso_rotation_deg": 42.0,
+        "preparation_ready": true,
+        "overall_score": 88.0,
+        "tips": ["tip_good_extension"],
+        "used_full_keypoints": true
+      }
+    ],
+    "by_entity": {
+      "player_u1": {
+        "sample_count": 1,
+        "avg_overall_score": 88.0,
+        "avg_elbow_extension_deg": 162.5,
+        "avg_contact_height_ratio": 1.24,
+        "avg_forearm_snap_vel_deg_s": 1180.0,
+        "preparation_ready_ratio": 1.0,
+        "top_tips": ["tip_good_extension"]
+      }
+    }
+  }
+}

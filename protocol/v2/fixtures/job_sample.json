@@ -1,0 +1,30 @@
+{
+  "protocol_version": "2.0",
+  "job_id": "job_0001",
+  "session_id": "sess_doubles_multicam_001",
+  "mode": "offline_video",
+  "status": "queued",
+  "progress": 0.0,
+  "stage": "queued",
+  "frames_processed": 0,
+  "total_frames": 3600,
+  "created_at": "2026-12-27T19:30:00Z",
+  "started_at": null,
+  "completed_at": null,
+  "error": null,
+  "config": {
+    "match_format": "doubles",
+    "source_upload_id": "upl_001",
+    "camera_id": "cam_primary",
+    "corners": [[540.0, 220.0], [1380.0, 220.0], [1660.0, 940.0], [260.0, 940.0]],
+    "frame_stride": 1,
+    "pose_interval": 1,
+    "frame_storage_format": "parquet",
+    "render_annotated_video": false,
+    "vram_budget_mb": 6144,
+    "enabled_plugins": ["mock.research.bridge"],
+    "plugin_configs": {
+      "mock.research.bridge": { "emit_hz": 15 }
+    }
+  }
+}
